@@ -6,6 +6,14 @@
 #include <string.h>
 #include <time.h>
 
+// Keeps a function's frame off its caller's: for helpers holding large
+// locals (Items) called on a recursive path.
+#if defined(__GNUC__)
+#define TESSERUI_NOINLINE __attribute__((noinline))
+#else
+#define TESSERUI_NOINLINE
+#endif
+
 namespace tesserui {
 namespace model {
 
@@ -638,10 +646,14 @@ struct Builder {
         return l;
     }
 
-    // `skip`: the children it leaves out.
-    Item section(std::string_view name, std::string_view path, JsonObjectConst s, uint8_t level, std::string_view parent,
-                 std::vector<Item>& promoted, Skip skip = Skip::None) {
-        Item sec;
+    // Fills `sec` in place. `skip`: the children it leaves out.
+    //
+    // It recurses once per object level, on the UI task's stack (12 KB on
+    // the ESP32 remotes), and an Item is large (~700 bytes there): no Item
+    // lives in its frame. Leaves, links and cards are built by helpers that
+    // aren't inlined, whose frames are gone before the next level starts.
+    void section(Item& sec, std::string_view name, std::string_view path, JsonObjectConst s, uint8_t level,
+                 std::string_view parent, std::vector<Item>& promoted, Skip skip = Skip::None) {
         base(sec, name, path, s, parent);
         sec.kind = ItemKind::Section;
         sec.schemaType = NodeType::Object;
@@ -658,25 +670,53 @@ struct Builder {
             if (skipped(skip, c)) continue;
             std::string childPath = joinPath(path, kv.key().c_str());
             NodeType t = typeOf(c);
-            Item item;
             if (t == NodeType::Object && whole(c) && !uiTrue(c, "page")) {
-                item = leaf(kv.key().c_str(), childPath, c, path);
+                addLeaf(sec.items, kv.key().c_str(), childPath, c, path);
             } else if (t == NodeType::Remote || (t == NodeType::Object && uiTrue(c, "page"))) {
-                item = link(kv.key().c_str(), childPath, c, path);
+                addLink(sec.items, kv.key().c_str(), childPath, c, path);
             } else if (t == NodeType::Object) {
                 if (uiTrue(c, "card") && level >= 1) {
                     // Nested below a card: its own card instead.
-                    Item card = section(kv.key().c_str(), childPath, c, 1, path, promoted);
-                    promoted.push_back(std::move(card));
+                    addCard(promoted, kv.key().c_str(), childPath, c, path);
                     continue;
                 }
-                item = section(kv.key().c_str(), childPath, c, static_cast<uint8_t>(level + 1), path, promoted);
+                // Built where it goes: the levels below never add to
+                // sec.items, so the reference holds.
+                sec.items.emplace_back();
+                section(sec.items.back(), kv.key().c_str(), childPath, c, static_cast<uint8_t>(level + 1), path,
+                        promoted);
             } else {
-                item = leaf(kv.key().c_str(), childPath, c, path);
+                addLeaf(sec.items, kv.key().c_str(), childPath, c, path);
             }
-            (item.advanced ? sec.advancedItems : sec.items).push_back(std::move(item));
+            if (sec.items.back().advanced) {
+                sec.advancedItems.push_back(std::move(sec.items.back()));
+                sec.items.pop_back();
+            }
         }
         inherited = above;
+        finish(sec, level);
+    }
+
+    TESSERUI_NOINLINE void addLeaf(std::vector<Item>& to, std::string_view name, std::string_view path,
+                                   JsonObjectConst s, std::string_view parent) {
+        to.push_back(leaf(name, path, s, parent));
+    }
+    TESSERUI_NOINLINE void addLink(std::vector<Item>& to, std::string_view name, std::string_view path,
+                                   JsonObjectConst s, std::string_view parent) {
+        to.push_back(link(name, path, s, parent));
+    }
+    // A card promoted out of its parent: built on the heap, since the levels
+    // below may add to `promoted` too.
+    TESSERUI_NOINLINE void addCard(std::vector<Item>& promoted, std::string_view name, std::string_view path,
+                                   JsonObjectConst s, std::string_view parent) {
+        std::vector<Item> card(1);
+        section(card[0], name, path, s, 1, parent, promoted);
+        promoted.push_back(std::move(card[0]));
+    }
+
+    // A section's children built: its advanced items gathered, its form's
+    // submit action chosen.
+    TESSERUI_NOINLINE void finish(Item& sec, uint8_t level) {
         // One "Advanced" per card: its sub-sections' advanced items join the
         // card's, under their sub-section's title. Tabs and forms keep theirs.
         if (level == 1 && !sec.tabs) {
@@ -705,7 +745,6 @@ struct Builder {
             }
             if (submit) submit->submit = true;
         }
-        return sec;
     }
 };
 
@@ -971,59 +1010,25 @@ JsonObjectConst schemaAt(JsonObjectConst root, std::string_view path) {
     return s;
 }
 
-Page buildPage(JsonObjectConst s, std::string_view path, std::string_view root, bool menu, Access above) {
-    Builder b;
-    b.root = std::string(root);
-    b.inherited = above;
-    Page page;
-    page.path = std::string(path);
-    std::string_view last = lastSegment(path);
-    if (const char* label = str(s, "label")) {
-        page.label = label;
-    } else if (path == "/") {
-        page.label = "Device";
-    } else {
-        page.label = root == path ? std::string(last) : humanize(last);
-    }
-    NodeType t = typeOf(s);
-    // An object with ui.page and sub-entries (section 6.3): its page is their
-    // index, a card of links after its own values.
-    bool index = false;
-    if (!menu && t == NodeType::Object && uiTrue(s, "page") && !whole(s) && !uiTrue(s, "form") &&
-        !uiTrue(s, "tabs") && !uiTrue(s, "inline")) {
-        for (JsonPairConst kv : s["children"].as<JsonObjectConst>()) index = index || isSubEntryNode(kv.value());
-    }
-    Skip skip = menu ? Skip::Entries : index ? Skip::SubEntries : Skip::None;
-    page.depth = depthOf(s, skip);
+// A page drawn by a custom element, or a list's: one card, under the
+// page's title.
+static TESSERUI_NOINLINE void wholePage(Builder& b, Page& page, JsonObjectConst s, std::string_view path,
+                                 std::string_view last) {
+    Item leaf = b.leaf(last.empty() ? std::string_view("root") : last, path, s, parentPath(path));
+    leaf.label.clear();
+    Item card;
+    card.kind = ItemKind::Section;
+    card.schemaType = NodeType::Object;
+    card.path = std::string(path);
+    card.level = 1;
+    card.items.push_back(std::move(leaf));
+    page.cards.push_back(std::move(card));
+}
 
-    // A page drawn by a custom element, or a list's: one card, under the
-    // page's title.
-    if (whole(s) || t == NodeType::List || t == NodeType::Array) {
-        Item leaf = b.leaf(last.empty() ? std::string_view("root") : last, path, s, parentPath(path));
-        leaf.label.clear();
-        Item card;
-        card.kind = ItemKind::Section;
-        card.schemaType = NodeType::Object;
-        card.path = std::string(path);
-        card.level = 1;
-        card.items.push_back(std::move(leaf));
-        page.cards.push_back(std::move(card));
-        return page;
-    }
-    std::vector<Item> promoted;
-    // A form, tabs or an inline group stays one card, as on its parent's page.
-    if (path != root && (uiTrue(s, "form") || uiTrue(s, "tabs") || uiTrue(s, "inline"))) {
-        Item card = b.section(last, path, s, 1, parentPath(path), promoted);
-        card.label.clear();
-        card.icon.clear();
-        page.cards.push_back(std::move(card));
-        for (Item& p : promoted) page.cards.push_back(std::move(p));
-        return page;
-    }
-    // Values directly under the page form a first, untitled card; each child
-    // object is a card (advanced ones start collapsed); remote nodes get a
-    // card of their own.
-    Item top = b.section("", path, s, 0, path, promoted, skip);
+// The page's cards from its top section (built by buildPage, under a frame
+// small enough for the recursion: this one holds several Items).
+static TESSERUI_NOINLINE void arrange(Builder& b, Page& page, Item& top, std::vector<Item>& promoted, JsonObjectConst s,
+                               std::string_view path, bool index, Skip skip) {
     top.tabs = top.inlined = top.form = false;
     Item first;
     first.kind = ItemKind::Section;
@@ -1146,6 +1151,56 @@ Page buildPage(JsonObjectConst s, std::string_view path, std::string_view root, 
             page.keys += read[i];
         }
     }
+}
+
+Page buildPage(JsonObjectConst s, std::string_view path, std::string_view root, bool menu, Access above) {
+    Builder b;
+    b.root = std::string(root);
+    b.inherited = above;
+    Page page;
+    page.path = std::string(path);
+    std::string_view last = lastSegment(path);
+    if (const char* label = str(s, "label")) {
+        page.label = label;
+    } else if (path == "/") {
+        page.label = "Device";
+    } else {
+        page.label = root == path ? std::string(last) : humanize(last);
+    }
+    NodeType t = typeOf(s);
+    // An object with ui.page and sub-entries (section 6.3): its page is their
+    // index, a card of links after its own values.
+    bool index = false;
+    if (!menu && t == NodeType::Object && uiTrue(s, "page") && !whole(s) && !uiTrue(s, "form") &&
+        !uiTrue(s, "tabs") && !uiTrue(s, "inline")) {
+        for (JsonPairConst kv : s["children"].as<JsonObjectConst>()) index = index || isSubEntryNode(kv.value());
+    }
+    Skip skip = menu ? Skip::Entries : index ? Skip::SubEntries : Skip::None;
+    page.depth = depthOf(s, skip);
+
+    // A page drawn by a custom element, or a list's: one card, under the
+    // page's title.
+    if (whole(s) || t == NodeType::List || t == NodeType::Array) {
+        wholePage(b, page, s, path, last);
+        return page;
+    }
+    std::vector<Item> promoted;
+    // A form, tabs or an inline group stays one card, as on its parent's page.
+    if (path != root && (uiTrue(s, "form") || uiTrue(s, "tabs") || uiTrue(s, "inline"))) {
+        page.cards.emplace_back();
+        b.section(page.cards.back(), last, path, s, 1, parentPath(path), promoted);
+        page.cards.back().label.clear();
+        page.cards.back().icon.clear();
+        for (Item& p : promoted) page.cards.push_back(std::move(p));
+        return page;
+    }
+    // Values directly under the page form a first, untitled card; each child
+    // object is a card (advanced ones start collapsed); remote nodes get a
+    // card of their own (arrange()). The top section is on the heap: its
+    // levels build under this frame.
+    std::vector<Item> top(1);
+    b.section(top[0], "", path, s, 0, path, promoted, skip);
+    arrange(b, page, top[0], promoted, s, path, index, skip);
     return page;
 }
 
