@@ -142,7 +142,9 @@ TEST(lcd_follows_the_device) {
     r.deviceSet("/lamp/on", "true");
     CHECK(lv_obj_has_state(r.screen.control("On"), LV_STATE_CHECKED));
     lv_obj_t* led = r.screen.control("Ready");
-    CHECK(led && lv_obj_check_type(led, &lv_led_class) && lv_led_get_brightness(led) > 200);
+    // A plain circle, green while on (DESIGN §10.3: `led` is an indicator).
+    CHECK(led && lv_color_eq(lv_obj_get_style_bg_color(led, LV_PART_MAIN), lv_palette_main(LV_PALETTE_GREEN)));
+    CHECK(led && lv_obj_get_style_shadow_width(led, LV_PART_MAIN) > 0);
 }
 
 TEST(lcd_slider_writes_where_it_is_tapped) {

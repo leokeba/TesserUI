@@ -193,6 +193,7 @@ private:
     lv_obj_t* control(Bound& b, lv_obj_t* parent, model::Widget w);
     Bound& bind(const model::Item& item, lv_obj_t* row);
     lv_obj_t* row(lv_obj_t* parent, bool column);
+    int32_t controlWidth(model::Widget w, const model::Item& item) const;
     lv_obj_t* label(lv_obj_t* parent, const std::string& text, bool grow);
     void focusable(lv_obj_t* obj);
     std::string fit(std::string_view text) const;

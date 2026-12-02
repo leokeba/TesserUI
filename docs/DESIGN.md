@@ -720,6 +720,7 @@ void lvglTask() {
 - **Input:** pointer (touch) devices work directly. For encoders and keypads, each page's focusable controls go into one `lv_group_t`: `ui.input(indev)` attaches the device (or `ui.group()` gives the group to attach). The page's first control is focused when it is drawn, the back button joins the group when there is one, and focused controls are outlined. A confirmation and the keyboard take the device while shown (a group of their own), so the page behind can't take the focus. `ui.escape()` is the back gesture: it closes a question or the keyboard (as cancel), leaves editing (closing a drop-down), else goes back a page. Encoder clicks move a slider by a twentieth of its range, or its step when larger. Pressing a field opens the keyboard, typed with the encoder. Without `input()`, nothing is focusable: a touchscreen shows no cursor.
 - **Two buttons** (the LilyGO T-Display, `examples/idf/components/tdisplay`) are an encoder: one button's short press is the next control (more, while editing), held the previous one, repeating (less); the other's short press is the encoder's press (activate, or edit), held it is `escape()`. The board turns holds into these on release, so LVGL sees a press only for a short one.
 - **Small screens:** below 200 pixels on the short side (240×135), headers, rows, paddings and controls are smaller, and titles use the UI's font.
+- **Rows:** a label and its control share a line, as on the web, unless the control would leave the label less room than its text needs: then the control takes the line under it (the web stacks below 300 px of card width). A label too long even for a line of its own ends in dots, never in a word broken per character.
 
 ### 10.2 Memory
 
@@ -737,7 +738,7 @@ void lvglTask() {
 | Semantic widget | LVGL |
 |---|---|
 | `toggle`, `checkbox` | `lv_switch`, `lv_checkbox` |
-| `led` | `lv_led` |
+| `led` | a 14 px circle, green while on: the web's dot without its glow, which LVGL would clip |
 | `slider` | `lv_slider` + value label |
 | `knob` | `lv_arc` over 270°, its value in the middle; a slider's writes and encoder steps |
 | `number`, `stepper` | − and + buttons (one `step` each) around a one-line `lv_textarea`, typed into with the numeric keyboard |

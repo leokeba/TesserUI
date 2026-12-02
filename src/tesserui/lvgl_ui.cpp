@@ -253,6 +253,14 @@ bool twoLines(Widget w) {
            w == Widget::Color;
 }
 
+// How wide `t` is in `font`, to decide whether a label and its control fit
+// on one line before LVGL lays them out.
+int32_t textWidth(const std::string& t, const lv_font_t* font) {
+    lv_point_t size = {0, 0};
+    lv_txt_get_size(&size, t.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
 // "#rrggbb", or 0xRRGGBB as an integer.
 void colorOf(JsonVariantConst v, uint8_t rgb[3]) {
     uint32_t c = 0;
@@ -1588,13 +1596,17 @@ void LvglUi::sync(Bound& b) {
                 lv_obj_remove_state(b.control, LV_STATE_CHECKED);
             }
             break;
-        case Widget::Led:
-            if (v.as<bool>()) {
-                lv_led_on(b.control);
-            } else {
-                lv_led_off(b.control);
-            }
+        case Widget::Led: {
+            // On: green with the web's glow (box-shadow 0 0 8px), kept
+            // inside what the row and card can draw.
+            bool on = v.as<bool>();
+            lv_obj_set_style_bg_color(b.control, on ? lv_palette_main(LV_PALETTE_GREEN) : lv_palette_main(LV_PALETTE_GREY), 0);
+            lv_obj_set_style_shadow_width(b.control, on ? 8 : 0, 0);
+            lv_obj_set_style_shadow_spread(b.control, 0, 0);
+            lv_obj_set_style_shadow_color(b.control, lv_palette_main(LV_PALETTE_GREEN), 0);
+            lv_obj_set_style_shadow_opa(b.control, LV_OPA_50, 0);
             break;
+        }
         case Widget::Slider:
         case Widget::Knob:
             if (dragged(b.control)) return;  // the finger wins until it lifts
@@ -1738,8 +1750,36 @@ lv_obj_t* LvglUi::row(lv_obj_t* parent, bool column) {
     lv_obj_t* r = lv_obj_create(parent);
     lv_obj_remove_style_all(r);
     lv_obj_add_style(r, column ? &columnStyle_ : &rowStyle_, 0);
+    // A dot's glow draws beyond its object, and LVGL clips that to the
+    // parent's content box: rows and cards let it through (they don't
+    // scroll; the page does).
+    lv_obj_set_overflow_visible(r, true);
     lv_obj_set_scrollable(r, false);
     return r;
+}
+
+// About how wide a control takes beside its label: enough to put the
+// control under the label when a row would squeeze the label (leaf()).
+int32_t LvglUi::controlWidth(model::Widget w, const model::Item& item) const {
+    switch (w) {
+        case model::Widget::Toggle:
+            return m_.compact ? 34 : 44;
+        case model::Widget::Checkbox:
+            return 20;
+        case model::Widget::Led:
+            return 14;
+        case model::Widget::Select:
+            return m_.compact ? 110 : 140;
+        case model::Widget::Readout:
+            return 70;
+        case model::Widget::Number: {
+            // −, the field, its unit, +
+            int32_t unit = item.unit.empty() ? 0 : textWidth(item.unit, font_) + 4;
+            return m_.button + (m_.compact ? 60 : 76) + unit + m_.button + 3 * 4;
+        }
+        default:
+            return 0;  // full width already (twoLines), or beside the label
+    }
 }
 
 lv_obj_t* LvglUi::label(lv_obj_t* parent, const std::string& t, bool grow) {
@@ -1747,7 +1787,9 @@ lv_obj_t* LvglUi::label(lv_obj_t* parent, const std::string& t, bool grow) {
     setLabel(l, t.c_str());
     if (grow) {
         lv_obj_add_style(l, &growStyle_, 0);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+        // Grown to the room left by the controls: a label too long for it
+        // ends in dots, where wrapping broke a word per character.
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
     }
     return l;
 }
@@ -1785,6 +1827,7 @@ lv_obj_t* LvglUi::card(const Item& section) {
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(c, m_.cardPad, 0);
     lv_obj_set_style_pad_row(c, m_.compact ? 2 : 4, 0);
+    lv_obj_set_overflow_visible(c, true);  // a row's dot glow
     lv_obj_set_scrollable(c, false);
     if (section.label.empty()) return c;
     if (section.collapsed) return collapsible(c, section.label, false);
@@ -1972,6 +2015,14 @@ void LvglUi::leaf(lv_obj_t* parent, const Item& item) {
         return;
     }
     bool column = twoLines(w);
+    if (!column) {
+        // A label and its control on one line, as the web puts them, unless
+        // the control leaves the label too little: then the control takes
+        // the line under it. Shrinking the label instead broke long words
+        // per character ("T a r g e t").
+        int32_t avail = lv_display_get_horizontal_resolution(display_) - 2 * m_.pad - 2 * m_.cardPad;
+        if (textWidth(item.label, font_) + 6 + controlWidth(w, item) > avail) column = true;
+    }
     lv_obj_t* r = row(parent, column);
     lv_obj_t* top = column ? row(r, false) : r;
     label(top, item.label, true);
@@ -2024,10 +2075,15 @@ lv_obj_t* LvglUi::control(Bound& b, lv_obj_t* parent, Widget w) {
             on(c, {LV_EVENT_VALUE_CHANGED});
             break;
         case Widget::Led:
-            c = lv_led_create(parent);
+            // A plain circle: lv_led's theme glow (a 15 px shadow, spread 5)
+            // is far stronger than the web's (8 px) and the row cuts it.
+            c = lv_obj_create(parent);
+            lv_obj_remove_style_all(c);
             lv_obj_set_size(c, 14, 14);
-            lv_led_set_color(c, lv_palette_main(LV_PALETTE_GREEN));
-            lv_led_off(c);
+            lv_obj_set_style_radius(c, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(c, lv_palette_main(LV_PALETTE_GREY), 0);
+            lv_obj_set_style_shadow_width(c, 0, 0);
             break;
         case Widget::Slider:
             c = lv_slider_create(parent);
