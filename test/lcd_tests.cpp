@@ -1178,4 +1178,69 @@ TEST(lcd_hold_waits_and_releases) {
     CHECK(client.sent == expected);
 }
 
+namespace {
+
+// A motor's register dump: a long read-only list beside other values.
+struct Register {
+    std::string name;
+    int value = 0;
+};
+struct LongList {
+    tesser::Api api;
+    std::vector<Register> regs;
+    int speed = 1;
+    explicit LongList(size_t n) : regs(n) {
+        for (size_t i = 0; i < n; i++) {
+            regs[i].name = "R" + std::to_string(i);
+            regs[i].value = static_cast<int>(i);
+        }
+        auto& m = api.object("motor");
+        m.value("speed", speed);
+        m.list("registers", regs, [](tesser::Object& o, Register& r) {
+             o.value("name", r.name);
+             o.value("value", r.value);
+         })
+            .readOnly()
+            .key("name");
+        api.object("more").value("speed", speed);
+    }
+};
+
+}  // namespace
+
+// Each row costs heap (~700 bytes on an ESP32): beside other things, a list
+// longer than 16 is a row opening it on its own page, which draws 64 rows.
+TEST(lcd_long_list_opens_on_its_own_page) {
+    LongList node(70);
+    tesser::LocalClient client(node.api);
+    lcd::Screen screen;
+    tesserui::LvglUi ui(client, screen.display());
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(200, each);
+    ui.open("/motor");
+    screen.run(300, each);
+    CHECK(screen.label("Speed") != nullptr);
+    CHECK(screen.label("R0") == nullptr);
+    lv_obj_t* all = screen.label("Show all 70");
+    CHECK(all != nullptr);
+    screen.tap(all, each);
+    screen.run(300, each);
+    CHECK_EQ(ui.current(), std::string("/motor/registers"));
+    CHECK(screen.label("R0") != nullptr);
+    CHECK(screen.label("R63") != nullptr);
+    CHECK(screen.label("R64") == nullptr);
+    CHECK(screen.label("and 6 more") != nullptr);
+    // A short list stays where it is.
+    node.regs.resize(16);
+    node.api.changed("/motor/registers");
+    ui.back();
+    screen.run(400, each);
+    CHECK(screen.label("R15") != nullptr);
+    CHECK(screen.label("Show all 16") == nullptr);
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

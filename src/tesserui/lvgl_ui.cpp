@@ -17,6 +17,11 @@ using model::Widget;
 namespace {
 
 constexpr uint32_t kThrottleMs = 100;  // sliders: one write per 100 ms while dragging (section 7.4)
+// A list's rows are a few LVGL objects each, ~700 bytes of heap on an
+// ESP32: a longer list beside other things is a row that opens it on its
+// own page, which draws up to kPageRows (section 10.2).
+constexpr size_t kInlineRows = 16;
+constexpr size_t kPageRows = 64;
 constexpr uint32_t kRetryMs = 5000;
 constexpr uint32_t kPollMs = 1000;
 
@@ -295,7 +300,7 @@ bool anyShown(const std::vector<Item>& items) {
 
 // A list's row: what tapping it, or its switch, does.
 struct LvglUi::RowRef {
-    enum Kind : uint8_t { Open, Switch, Add };
+    enum Kind : uint8_t { Open, Switch, Add, Page };
     LvglUi* ui = nullptr;
     size_t list = 0;  // the list's Bound
     Kind kind = Open;
@@ -381,6 +386,11 @@ LvglUi::~LvglUi() {
     if (msgbox_) lv_msgbox_close(msgbox_);
     if (modal_) lv_group_delete(modal_);
     lv_group_delete(group_);
+    if (styled_) {
+        for (lv_style_t* st : {&rowStyle_, &columnStyle_, &listRowStyle_, &summaryStyle_, &growStyle_, &outlineStyle_}) {
+            lv_style_reset(st);
+        }
+    }
 }
 
 // ---- Chrome ----------------------------------------------------------------
@@ -403,6 +413,7 @@ void LvglUi::chrome() {
         m_.chart = 40;
         m_.segmented = 28;
     }
+    initStyles();
     lv_theme_t* theme = lv_theme_default_init(display_, lv_palette_main(LV_PALETTE_BLUE), lv_palette_main(LV_PALETTE_ORANGE),
                                               true, font_);
     lv_display_set_theme(display_, theme);
@@ -562,10 +573,41 @@ void LvglUi::focusable(lv_obj_t* obj) {
 
 // Where the focus is, always: the theme outlines only what keys focused,
 // not what the UI focuses itself (a page's first control).
-void LvglUi::outline(lv_obj_t* obj) {
-    lv_obj_set_style_outline_width(obj, 2, LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_color(obj, lv_palette_lighten(LV_PALETTE_ORANGE, 1), LV_STATE_FOCUSED);
-    lv_obj_set_style_outline_pad(obj, 1, LV_STATE_FOCUSED);
+void LvglUi::outline(lv_obj_t* obj) { lv_obj_add_style(obj, &outlineStyle_, LV_STATE_FOCUSED); }
+
+void LvglUi::initStyles() {
+    if (styled_) return;
+    styled_ = true;
+    for (lv_style_t* st : {&rowStyle_, &columnStyle_}) {
+        lv_style_init(st);
+        lv_style_set_width(st, LV_PCT(100));
+        lv_style_set_height(st, LV_SIZE_CONTENT);
+        lv_style_set_layout(st, LV_LAYOUT_FLEX);
+        lv_style_set_flex_flow(st, st == &columnStyle_ ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+        lv_style_set_flex_main_place(st, LV_FLEX_ALIGN_START);
+        lv_style_set_flex_cross_place(st, LV_FLEX_ALIGN_CENTER);
+        lv_style_set_flex_track_place(st, LV_FLEX_ALIGN_CENTER);
+        lv_style_set_pad_row(st, 4);
+        lv_style_set_pad_column(st, 6);
+    }
+    lv_style_set_min_height(&rowStyle_, m_.row);
+    // A list's element: a line under it.
+    lv_style_init(&listRowStyle_);
+    lv_style_set_min_height(&listRowStyle_, m_.listRow);
+    lv_style_set_border_side(&listRowStyle_, LV_BORDER_SIDE_BOTTOM);
+    lv_style_set_border_width(&listRowStyle_, 1);
+    lv_style_set_border_color(&listRowStyle_, lv_palette_main(LV_PALETTE_GREY));
+    lv_style_set_border_opa(&listRowStyle_, LV_OPA_30);
+    // Its values after its name: dimmer, giving way to the name.
+    lv_style_init(&summaryStyle_);
+    lv_style_set_text_opa(&summaryStyle_, LV_OPA_70);
+    lv_style_set_max_width(&summaryStyle_, LV_PCT(55));
+    lv_style_init(&growStyle_);
+    lv_style_set_flex_grow(&growStyle_, 1);
+    lv_style_init(&outlineStyle_);
+    lv_style_set_outline_width(&outlineStyle_, 2);
+    lv_style_set_outline_color(&outlineStyle_, lv_palette_lighten(LV_PALETTE_ORANGE, 1));
+    lv_style_set_outline_pad(&outlineStyle_, 1);
 }
 
 // The page's first control, rather than the back button.
@@ -1695,12 +1737,7 @@ void LvglUi::sync(Bound& b) {
 lv_obj_t* LvglUi::row(lv_obj_t* parent, bool column) {
     lv_obj_t* r = lv_obj_create(parent);
     lv_obj_remove_style_all(r);
-    lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(r, column ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(r, 4, 0);
-    lv_obj_set_style_pad_column(r, 6, 0);
-    if (!column) lv_obj_set_style_min_height(r, m_.row, 0);
+    lv_obj_add_style(r, column ? &columnStyle_ : &rowStyle_, 0);
     lv_obj_set_scrollable(r, false);
     return r;
 }
@@ -1709,7 +1746,7 @@ lv_obj_t* LvglUi::label(lv_obj_t* parent, const std::string& t, bool grow) {
     lv_obj_t* l = lv_label_create(parent);
     setLabel(l, t.c_str());
     if (grow) {
-        lv_obj_set_flex_grow(l, 1);
+        lv_obj_add_style(l, &growStyle_, 0);
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     }
     return l;
@@ -2956,6 +2993,22 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     lv_obj_clean(b.control);
     b.rows.clear();
     JsonArrayConst a = v.as<JsonArrayConst>();
+    if (item.path != page_.path && a.size() > kInlineRows) {
+        lv_obj_t* r = row(b.control, false);
+        lv_obj_add_style(r, &listRowStyle_, 0);
+        lv_obj_set_clickable(r, true);
+        label(r, "Show all " + std::to_string(a.size()), true);
+        lv_obj_t* chevron = lv_label_create(r);
+        setLabel(chevron, LV_SYMBOL_RIGHT);
+        auto rr = std::make_unique<RowRef>();
+        rr->ui = this;
+        rr->list = b.index;
+        rr->kind = RowRef::Page;
+        lv_obj_add_event_cb(r, onRow, LV_EVENT_CLICKED, rr.get());
+        b.rows.push_back(std::move(rr));
+        focusable(r);
+        return;
+    }
     bool array = item.schemaType == NodeType::Array;
     const Item* nameCol = nullptr;
     const Item* switchCol = nullptr;
@@ -2999,6 +3052,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     };
     size_t i = 0;
     for (JsonVariantConst e : a) {
+        if (i == kPageRows) break;
         std::string id = std::to_string(i);
         if (!item.key.empty() && e[item.key].is<const char*>()) id = e[item.key].as<const char*>();
         std::string name, summary;
@@ -3016,18 +3070,13 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
             }
         }
         lv_obj_t* r = row(b.control, false);
-        lv_obj_set_style_min_height(r, m_.listRow, 0);
-        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
-        lv_obj_set_style_border_width(r, 1, 0);
-        lv_obj_set_style_border_color(r, lv_palette_main(LV_PALETTE_GREY), 0);
-        lv_obj_set_style_border_opa(r, LV_OPA_30, 0);
+        lv_obj_add_style(r, &listRowStyle_, 0);
         lv_obj_set_clickable(r, true);
         label(r, name, true);
         if (!summary.empty()) {
             lv_obj_t* sl = label(r, summary, false);
-            lv_obj_set_style_text_opa(sl, LV_OPA_70, 0);
             // Long values give way to the name: cut with dots.
-            lv_obj_set_style_max_width(sl, LV_PCT(55), 0);
+            lv_obj_add_style(sl, &summaryStyle_, 0);
             lv_label_set_long_mode(sl, LV_LABEL_LONG_MODE_DOTS);
         }
         auto ref = [&](RowRef::Kind kind) {
@@ -3056,6 +3105,9 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     if (a.size() == 0) {
         lv_obj_t* none = label(b.control, "None", false);
         lv_obj_set_style_text_opa(none, LV_OPA_50, 0);
+    } else if (a.size() > i) {
+        lv_obj_t* more = label(b.control, "and " + std::to_string(a.size() - i) + " more", false);
+        lv_obj_set_style_text_opa(more, LV_OPA_50, 0);
     }
     bool canAdd = item.editable && !item.fixed && (!item.maxSize || a.size() < item.maxSize);
     if (!canAdd) return;
@@ -3110,6 +3162,14 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
             next.scalar = item.schemaType == NodeType::Array;
             next.above = item.access;
             next.title = item.schemaType == NodeType::Array ? (item.label.empty() ? page_.label : item.label) + " " + r.title : r.title;
+            route_.push_back(std::move(next));
+            requestShow();
+            return;
+        }
+        case RowRef::Page: {
+            Route next = Route::to(item.path, route_.back().root);
+            next.above = item.access;
+            next.title = item.label.empty() ? model::humanize(item.path.substr(item.path.rfind('/') + 1)) : item.label;
             route_.push_back(std::move(next));
             requestShow();
             return;

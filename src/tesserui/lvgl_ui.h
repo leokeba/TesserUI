@@ -341,6 +341,13 @@ private:
     std::string eventsPath_;
     std::vector<EventInfo> eventInfo_;
     bool online_ = true;
+
+    // Styles shared by every row, label and outline rather than set on each
+    // object: LVGL allocates an object's local styles one by one, and a
+    // 62-row list took half the free heap of an ESP32 without PSRAM.
+    void initStyles();
+    bool styled_ = false;
+    lv_style_t rowStyle_, columnStyle_, listRowStyle_, summaryStyle_, growStyle_, outlineStyle_;
 };
 
 }  // namespace tesserui
