@@ -33,6 +33,12 @@
 // (idf.py -DBOARD=tdisplay): GPIO 35 moves between controls, GPIO 0
 // presses or edits one, held it goes back. The console's UART carries API
 // envelopes too.
+//
+// Debugging without the screen: /remote/page is the page shown, and
+// {"op":"set","path":"/remote/open","body":"/peers/<node>/<page>"} on the
+// console opens one ("back" goes back). /remote/minHeap and
+// /remote/minStack are the lowest free heap and UI stack since boot.
+// scripts/remote.py drives it: pages opened in turn, crashes caught.
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -85,6 +91,9 @@ const char* const kChannelNames[] = {"auto", "1", "2", "3", "4", "5", "6", "7", 
 ChannelChoice channelChoice = ChannelChoice::Auto;
 int lastChannel = 0;  // in auto, the channel used last (0: none yet), tried first at boot
 std::string following;  // the node whose page is open, followed if it moves (guarded by the API lock)
+std::string shownPage;  // the UI's open page (guarded by the API lock)
+std::string pageWanted;  // asked over the console: a page to open, or "back" (guarded by the API lock)
+TaskHandle_t uiTask = nullptr;
 
 uint8_t fixedChannel() { return static_cast<uint8_t>(channelChoice); }
 
@@ -211,6 +220,16 @@ void buildTree() {
                        .label("Heard");
     self.value("heap", [] { return esp_get_free_heap_size(); }).unit("B").watch();
     self.value("minHeap", [] { return esp_get_minimum_free_heap_size(); }).unit("B").label("Lowest heap").watch();
+    // The UI task's stack never used since boot (bytes on ESP-IDF).
+    self.value("minStack", [] { return uiTask ? static_cast<uint32_t>(uxTaskGetStackHighWaterMark(uiTask)) : 0u; })
+        .unit("B")
+        .label("Lowest stack free")
+        .ui("advanced");
+    self.value("page", static_cast<const std::string&>(shownPage)).label("Page shown").ui("advanced");
+    self.action("open", [](std::string path) { pageWanted = path; })
+        .label("Open a page")
+        .ui("advanced")
+        .ui("hidden");
 
     auto& sec = self.object("pairing").label("Pairing");
     sec.value("secured", [] { return radio.secured(); }).label("Paired").watch();
@@ -269,6 +288,7 @@ extern "C" void app_main() {
     if (fixedChannel()) radio.pinChannel(fixedChannel());
     nowApi.begin();
 
+    uiTask = xTaskGetCurrentTaskHandle();
     tesser::LocalClient client(api);
     tesserui::LvglUi ui(client, display);
     if (lv_indev_t* buttons = board::buttons()) ui.input(buttons);  // no touchscreen
@@ -334,6 +354,25 @@ extern "C" void app_main() {
                 tesser::Lock lock(api);
                 lastChannel = ch;
                 api.changed("/remote/lastChannel");  // saved
+            }
+        }
+        {
+            std::string wanted;
+            {
+                tesser::Lock lock(api);
+                wanted.swap(pageWanted);
+                if (shownPage != ui.current()) {
+                    shownPage = ui.current();
+                    api.changed("/remote/page");
+                }
+            }
+            if (wanted == "back") {
+                ui.back();
+            } else if (!wanted.empty()) {
+                // A peer's page opens inside the peer: /peers/<name>.
+                std::string root;
+                if (wanted.rfind("/peers/", 0) == 0) root = wanted.substr(0, wanted.find('/', 7));
+                ui.open(wanted, root);
             }
         }
         if (board::backPressed()) ui.escape();

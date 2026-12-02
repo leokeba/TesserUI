@@ -10,6 +10,9 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # The UI loop runs in app_main: LVGL, ArduinoJson and page building.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+# A stack overflow panics where it happens, with a backtrace that decodes
+# (the canary's, checked at the next task switch, comes out corrupted).
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
 
 # LVGL: big-endian RGB565, what the panel takes over SPI.
 CONFIG_LV_COLOR_FORMAT_RGB565_SWAPPED=y
