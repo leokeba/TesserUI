@@ -736,6 +736,7 @@ void Demo::pump(uint32_t nowMs) {
         any = porchLink.process() || any;
         if (!any) break;
     }
+    api.poll(nowMs);  // its own events and changes, coalesced
     heliostat.api.poll(nowMs);
     porch.api.poll(nowMs);
 }

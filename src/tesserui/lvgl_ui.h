@@ -139,6 +139,18 @@ private:
         model::Toast toast = model::Toast::None;
         std::string label;
     };
+    // A log widget's lines (ui.widget "log"): its own up to `lines`, and at
+    // most kLogBytes in all, on a board with little heap to spare.
+    struct Log {
+        std::string path;
+        uint32_t lines = 100;
+        std::vector<std::string> line;
+        std::vector<size_t> length;  // each line's bytes, for the total
+        size_t bytes = 0;
+        model::Toast toast = model::Toast::None;  // also toasted while logged
+        lv_obj_t* box = nullptr;
+        lv_obj_t* label = nullptr;
+    };
     struct RowRef;
     using SchemaHandler = std::function<void(tesser::Status, JsonVariantConst)>;
     struct Bound;
@@ -183,6 +195,9 @@ private:
     void form(lv_obj_t* parent, const model::Item& section);
     void params(lv_obj_t* parent, const model::Item& action);
     void list(lv_obj_t* parent, const model::Item& item);
+    void log(lv_obj_t* parent, const model::Item& item);
+    void logAppend(Log& l, const std::string& text);
+    void logRender(Log& l);
     void rows(Bound& b, JsonVariantConst value);
     void removeFooter();
     void webOnly(lv_obj_t* parent, const std::string& text);
@@ -341,6 +356,7 @@ private:
     // Events (section 7.8): one subscription per node, for toasts.
     std::string eventsPath_;
     std::vector<EventInfo> eventInfo_;
+    std::vector<std::unique_ptr<Log>> logs_;  // the page's log widgets
     bool online_ = true;
 
     // Styles shared by every row, label and outline rather than set on each

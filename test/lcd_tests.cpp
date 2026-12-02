@@ -22,6 +22,7 @@ namespace {
 // A small node: one of each widget the renderer draws.
 struct Node {
     tesser::Api api;
+    tesser::EventNode* log = nullptr;  // /log: a log widget (ui.widget "log")
     bool on = false;
     bool ready = true;
     int level = 10;
@@ -65,6 +66,7 @@ struct Node {
         net.object("status").value("state", state);
         auto& peer = sys.object("peer").label("Peer").ui("summary", "linked");
         peer.value("linked", linked);
+        log = &sys.event("log").label("Log").ui("widget", "log").ui("lines", 3);
     }
 };
 
@@ -1243,6 +1245,39 @@ TEST(lcd_long_list_opens_on_its_own_page) {
     screen.run(400, each);
     CHECK(screen.label("R15") != nullptr);
     CHECK(screen.label("Show all 16") == nullptr);
+}
+
+// A log (ui.widget "log"): its events as lines, oldest dropped past
+// ui.lines, ESP-IDF's errors in colour, and a button that clears them.
+TEST(lcd_log_lines) {
+    Rig r;
+    r.open("/sys");
+    CHECK(r.screen.label("Log") != nullptr);
+    CHECK(r.screen.label("Clear") != nullptr);
+    lv_obj_t* clear = r.screen.label("Clear");
+    CHECK(clear != nullptr);
+    if (!clear) return;
+    // Its lines land in one label, found by what it shows.
+    r.node.log->emit("I demo: tick");
+    r.screen.run(200, r.each);
+    lv_obj_t* text = r.screen.label("I demo: tick");
+    CHECK(text != nullptr);
+    if (!text) return;
+    r.node.log->emit("E sensor: read timed out");
+    r.screen.run(200, r.each);
+    CHECK(strstr(lv_label_get_text(text), "E sensor: read timed out") != nullptr);
+    // Past ui.lines (3), the oldest goes.
+    for (int i = 0; i < 4; i++) {
+        r.node.log->emit(i == 3 ? "I demo: last" : (std::string("I demo: ") + std::to_string(i)).c_str());
+        r.screen.run(120, r.each);
+    }
+    const char* all = lv_label_get_text(text);
+    CHECK(strstr(all, "I demo: tick") == nullptr);
+    CHECK(strstr(all, "I demo: last") != nullptr);
+    // Clear empties it.
+    r.screen.tap(clear, r.each);
+    r.screen.run(150, r.each);
+    CHECK_EQ(std::string(lv_label_get_text(text)), "");
 }
 
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

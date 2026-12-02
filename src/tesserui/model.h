@@ -156,6 +156,7 @@ struct Item {
     std::vector<Item> params;  // an object argument's fields, paths relative to it
     Toast toast = Toast::None;  // events
     uint32_t history = 0;       // charts of a value: samples kept
+    uint32_t lines = 0;         // logs: lines kept (ui.lines, 100 by default)
     std::vector<std::string> flagLabels;  // flags: one per bit (ui.labels)
     std::vector<Option> labels;  // numbers: some values' labels (ui.labels "-1=none,0=off")
 

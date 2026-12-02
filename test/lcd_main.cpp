@@ -71,8 +71,14 @@ int main(int argc, char** argv) {
         lcd::Screen screen(width, height);
         tesserui::LvglUi ui(client, screen.display());
         if (encoder) ui.input(screen.encoder());
+        // The screen's clock, not the wall's: Screen::run advances LVGL's
+        // tick by 5 ms a step, and the demo's events follow it.
         auto each = [&] {
-            if (demo) demo->pump(trees::clockMs());
+            uint32_t now = lv_tick_get();
+            if (demo) {
+                demo->tick(now);  // its events: the log's lines, toasts
+                demo->pump(now);
+            }
             ui.loop();
         };
         ui.begin("/");
@@ -100,6 +106,7 @@ int main(int argc, char** argv) {
         for (const std::string& p : paths) {
             ui.open(p, tesserui::model::isUnder(p, "/peers") && std::count(p.begin(), p.end(), '/') == 2 ? p : "");
             screen.run(400, each);
+            if (p == "/system") screen.run(16000, each);  // the demo's log: a line every 3 s
             if (!screen.png(dir + "/" + shotName(p) + ".png")) failed++;
             ui.back();
             screen.run(100, each);

@@ -497,6 +497,8 @@ struct Builder {
             case NodeType::Event: {
                 const char* w = uiStr(s, "widget");
                 leaf.widget = w && strcmp(w, "log") == 0 ? Widget::Log : Widget::Events;
+                JsonVariantConst lines = ui(s, "lines");
+                if (lines.is<uint32_t>()) leaf.lines = lines.as<uint32_t>();
                 JsonVariantConst toast = ui(s, "toast");
                 if (toast.is<bool>()) {
                     if (toast.as<bool>()) leaf.toast = Toast::Info;

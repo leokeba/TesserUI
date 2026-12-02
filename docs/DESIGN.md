@@ -751,6 +751,7 @@ void lvglTask() {
 | `chart` | `lv_chart` |
 | `button`, `hold` | `lv_button` (`hold`: `LV_EVENT_PRESSED` / `LV_EVENT_RELEASED`) |
 | `events` | a toast (§7.8), when `ui.toast` says so |
+| `log` | an `lv_label` in a scrolling box: the last `ui.lines` payloads, oldest first, wrapped; an `E ` line red, a `W ` line amber, and a Clear button under it |
 | `table` | `lv_list` of rows; a row opens its element as a page |
 | `link` | a menu entry with an online dot |
 | `confirm` | `lv_msgbox` |
@@ -760,7 +761,7 @@ void lvglTask() {
 | `form` sections, object arguments | their controls edit a draft, sent as one patch (§7.4) |
 | custom elements (§9.8) | the tier 0 widget |
 
-- **Not drawn yet** *(later)*: `file` shows its label and "web only"; `events` and `log` aren't shown, their events are toasts (§10.4). A custom element on an object is "web only" too.
+- **Not drawn yet** *(later)*: `file` and `json` show their label and "web only" (files move over HTTP, which the LCD's clients haven't); `events` isn't shown, its events are toasts (§10.4); a custom element on an object is "web only" too.
 - **Units:** LVGL's built-in Montserrat fonts cover ASCII and `°`. Other units (`µ`, `Ω`) need the application to provide a font, set with `ui.font()`.
 - **Monochrome displays** (SSD1306 128×64 with buttons or an encoder) *(later)*: a compact profile with one row per line, no cards, and value editing on a focus-and-edit screen.
 

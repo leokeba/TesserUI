@@ -238,7 +238,6 @@ Draw drawn(const Item& item, Widget& w) {
             return Draw::Control;
         case Widget::Json:
         case Widget::Events:
-        case Widget::Log:
             return Draw::Hidden;
         case Widget::File:
             return Draw::WebOnly;
@@ -939,6 +938,7 @@ void LvglUi::clearContent() {
     firstFocus_ = nullptr;
     retry_ = nullptr;
     bound_.clear();
+    logs_.clear();
 }
 
 void LvglUi::drawMenu(const std::vector<model::MenuEntry>& menu, const std::string& home, const std::string& root) {
@@ -1244,6 +1244,15 @@ void LvglUi::ensureEvents() {
 
 void LvglUi::eventNotified(const std::string& path, JsonVariantConst body) {
     std::string payload = body.isNull() || body.isUnbound() ? std::string() : text(body);
+    // The page's log widgets take their own events; one with ui.toast is
+    // shown both ways.
+    bool toastToo = true;
+    for (auto& l : logs_) {
+        if (l->path != path) continue;
+        logAppend(*l, payload);
+        toastToo = l->toast != model::Toast::None;
+    }
+    if (!toastToo) return;
     auto show = [this, payload](const EventInfo& info) {
         if (info.toast == model::Toast::None) return;
         toast(payload.empty() ? info.label : info.label + ": " + payload, info.toast);
@@ -1935,6 +1944,98 @@ void LvglUi::webOnly(lv_obj_t* parent, const std::string& text) {
     lv_obj_set_style_text_opa(note, LV_OPA_50, 0);
 }
 
+// A log (ui.widget "log", section 4): the node's events as lines in a box
+// that scrolls, oldest first, and a button below it that clears what this
+// screen holds. The events come with the node's subscription (section 7.8).
+void LvglUi::log(lv_obj_t* parent, const Item& item) {
+    lv_obj_t* l = label(parent, item.label, false);
+    lv_obj_set_style_text_color(l, lv_palette_lighten(LV_PALETTE_BLUE, 2), 0);
+    lv_obj_t* box = lv_obj_create(parent);
+    lv_obj_set_size(box, LV_PCT(100), m_.compact ? 84 : 120);
+    lv_obj_set_style_radius(box, 4, 0);
+    lv_obj_set_style_pad_all(box, 4, 0);
+    lv_obj_set_scroll_dir(box, LV_DIR_VER);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_bg_color(box, lv_palette_darken(LV_PALETTE_GREY, 4), 0);
+    lv_obj_t* text = lv_label_create(box);
+    lv_obj_set_width(text, LV_PCT(100));
+    lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_WRAP);
+#if LV_FONT_MONTSERRAT_12
+    lv_obj_set_style_text_font(text, &lv_font_montserrat_12, 0);
+#endif
+    lv_label_set_recolor(text, true);  // an ESP-IDF error or warning line, in colour
+    lv_label_set_text(text, "");
+
+    auto entry = std::make_unique<Log>();
+    entry->path = item.path;
+    entry->lines = item.lines ? item.lines : 100;
+    entry->toast = item.toast;
+    entry->box = box;
+    entry->label = text;
+    Log* log = entry.get();
+    logs_.push_back(std::move(entry));
+
+    lv_obj_t* clear = row(parent, false);
+    lv_obj_set_style_pad_all(clear, 0, 0);
+    lv_obj_set_flex_align(clear, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t* b = lv_button_create(clear);
+    lv_obj_set_height(b, m_.compact ? 22 : 26);
+    lv_obj_set_style_pad_hor(b, 8, 0);
+    lv_obj_set_style_pad_ver(b, 0, 0);
+    lv_obj_t* bl = lv_label_create(b);
+    lv_label_set_text(bl, "Clear");
+    lv_obj_center(bl);
+    lv_obj_add_event_cb(
+        b,
+        [](lv_event_t* e) {
+            Log* l = static_cast<Log*>(lv_event_get_user_data(e));
+            l->line.clear();
+            l->length.clear();
+            l->bytes = 0;
+            lv_label_set_text(l->label, "");
+        },
+        LV_EVENT_CLICKED, log);
+}
+
+// One more line in a log, oldest dropped: its own count, and a byte budget
+// (a board without PSRAM holds the strings of a page too).
+void LvglUi::logAppend(Log& l, const std::string& line) {
+    constexpr size_t kLogBytes = 4096;
+    l.line.push_back(line);
+    l.length.push_back(line.size());
+    l.bytes += line.size();
+    while (l.line.size() > l.lines || (l.bytes > kLogBytes && l.line.size() > 1)) {
+        l.bytes -= l.length.front();
+        l.line.erase(l.line.begin());
+        l.length.erase(l.length.begin());
+        if (l.line.empty()) break;
+    }
+    logRender(l);
+}
+
+// Its lines into one label, ESP-IDF's error and warning lines in colour
+// (section 4). The box follows the last line unless it was scrolled up.
+void LvglUi::logRender(Log& l) {
+    bool atEnd = lv_obj_get_scroll_bottom(l.box) <= 2;
+    std::string text;
+    for (const std::string& line : l.line) {
+        if (!text.empty()) text += '\n';
+        // ESP-IDF's levels (section 4): an error red, a warning amber. A
+        // line with a '#' of its own is left plain: LVGL's recolour reads
+        // one as a colour's start.
+        const char* tint = nullptr;
+        if (line.size() > 1 && line[0] == 'E' && line[1] == ' ') tint = "#f44336 ";
+        if (line.size() > 1 && line[0] == 'W' && line[1] == ' ') tint = "#ffb300 ";
+        if (tint && line.find('#') != std::string::npos) tint = nullptr;
+        if (tint) text += tint;
+        text += line;
+        if (tint) text += '#';
+    }
+    lv_label_set_text(l.label, fit(text).c_str());
+    if (atEnd) lv_obj_scroll_to_y(l.box, LV_COORD_MAX, LV_ANIM_OFF);
+}
+
 // A link's summary (ui.summary): its value as its readout would show it,
 // booleans as On or Off; nothing while it has none.
 void LvglUi::showSummary(Bound& b) {
@@ -2007,6 +2108,10 @@ void LvglUi::leaf(lv_obj_t* parent, const Item& item) {
         list(parent, item);
         return;
     }
+    if (item.widget == Widget::Log) {
+        log(parent, item);
+        return;
+    }
     Widget w;
     Draw d = drawn(item, w);
     if (d == Draw::Hidden) return;
@@ -2014,7 +2119,16 @@ void LvglUi::leaf(lv_obj_t* parent, const Item& item) {
         webOnly(parent, item.label);
         return;
     }
+    // A read-only string can be long (a log's tail, a message): it takes a
+    // line of its own and wraps, where a number's readout sits beside its
+    // label. One that fits stays beside the label.
     bool column = twoLines(w);
+    if (!column && w == Widget::Readout && item.schemaType == NodeType::String) {
+        JsonVariantConst v = valueAt(item.path);
+        std::string shown = v.isUnbound() || v.isNull() ? std::string() : text(v);
+        int32_t avail = lv_display_get_horizontal_resolution(display_) - 2 * m_.pad - 2 * m_.cardPad;
+        column = textWidth(shown, font_) > avail - textWidth(item.label, font_) - 12;
+    }
     if (!column) {
         // A label and its control on one line, as the web puts them, unless
         // the control leaves the label too little: then the control takes
@@ -2038,6 +2152,11 @@ void LvglUi::leaf(lv_obj_t* parent, const Item& item) {
         b.value = lv_label_create(top);
         setLabel(b.value, "\xE2\x80\x93");  // – until the value comes
         if (item.style == "warning") lv_obj_set_style_text_color(b.value, lv_palette_main(LV_PALETTE_AMBER), 0);
+        if (w == Widget::Readout && column) {
+            // Down its own line: the whole value, wrapped.
+            lv_obj_set_width(b.value, LV_PCT(100));
+            lv_label_set_long_mode(b.value, LV_LABEL_LONG_MODE_WRAP);
+        }
     }
     if (w == Widget::Readout) {
         b.widget = w;
