@@ -1253,31 +1253,37 @@ TEST(lcd_log_lines) {
     Rig r;
     r.open("/sys");
     CHECK(r.screen.label("Log") != nullptr);
-    CHECK(r.screen.label("Clear") != nullptr);
     lv_obj_t* clear = r.screen.label("Clear");
     CHECK(clear != nullptr);
     if (!clear) return;
-    // Its lines land in one label, found by what it shows.
+    // A label per line, so each has its own colour (section 4). A render
+    // remakes them, so each is found again after a line arrives.
     r.node.log->emit("I demo: tick");
     r.screen.run(200, r.each);
-    lv_obj_t* text = r.screen.label("I demo: tick");
-    CHECK(text != nullptr);
-    if (!text) return;
+    lv_obj_t* tick = r.screen.label("I demo: tick");
+    CHECK(tick != nullptr);
+    // An ESP-IDF error is red, a warning amber, a plain line the theme's.
     r.node.log->emit("E sensor: read timed out");
     r.screen.run(200, r.each);
-    CHECK(strstr(lv_label_get_text(text), "E sensor: read timed out") != nullptr);
-    // Past ui.lines (3), the oldest goes.
-    for (int i = 0; i < 4; i++) {
-        r.node.log->emit(i == 3 ? "I demo: last" : (std::string("I demo: ") + std::to_string(i)).c_str());
+    lv_obj_t* error = r.screen.label("E sensor: read timed out");
+    CHECK(error && lv_color_eq(lv_obj_get_style_text_color(error, LV_PART_MAIN), lv_palette_main(LV_PALETTE_RED)));
+    lv_obj_t* plain = r.screen.label("I demo: tick");
+    CHECK(plain && !lv_color_eq(lv_obj_get_style_text_color(plain, LV_PART_MAIN), lv_palette_main(LV_PALETTE_RED)));
+    r.node.log->emit("W mqtt: no broker");
+    r.screen.run(200, r.each);
+    lv_obj_t* warn = r.screen.label("W mqtt: no broker");
+    CHECK(warn && lv_color_eq(lv_obj_get_style_text_color(warn, LV_PART_MAIN), lv_palette_main(LV_PALETTE_AMBER)));
+    // Past ui.lines (3), the oldest goes; the newest is kept.
+    for (int i = 0; i < 3; i++) {
+        r.node.log->emit(i == 2 ? "I demo: last" : (std::string("I demo: ") + std::to_string(i)).c_str());
         r.screen.run(120, r.each);
     }
-    const char* all = lv_label_get_text(text);
-    CHECK(strstr(all, "I demo: tick") == nullptr);
-    CHECK(strstr(all, "I demo: last") != nullptr);
+    CHECK(r.screen.label("I demo: tick") == nullptr);
+    CHECK(r.screen.label("I demo: last") != nullptr);
     // Clear empties it.
     r.screen.tap(clear, r.each);
     r.screen.run(150, r.each);
-    CHECK_EQ(std::string(lv_label_get_text(text)), "");
+    CHECK(r.screen.label("I demo: last") == nullptr);
 }
 
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

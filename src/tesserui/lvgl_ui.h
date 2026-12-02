@@ -149,7 +149,6 @@ private:
         size_t bytes = 0;
         model::Toast toast = model::Toast::None;  // also toasted while logged
         lv_obj_t* box = nullptr;
-        lv_obj_t* label = nullptr;
     };
     struct RowRef;
     using SchemaHandler = std::function<void(tesser::Status, JsonVariantConst)>;
@@ -197,6 +196,7 @@ private:
     void list(lv_obj_t* parent, const model::Item& item);
     void log(lv_obj_t* parent, const model::Item& item);
     void logAppend(Log& l, const std::string& text);
+    void logClear(Log& l);
     void logRender(Log& l);
     void rows(Bound& b, JsonVariantConst value);
     void removeFooter();

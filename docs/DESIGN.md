@@ -751,7 +751,7 @@ void lvglTask() {
 | `chart` | `lv_chart` |
 | `button`, `hold` | `lv_button` (`hold`: `LV_EVENT_PRESSED` / `LV_EVENT_RELEASED`) |
 | `events` | a toast (§7.8), when `ui.toast` says so |
-| `log` | an `lv_label` in a scrolling box: the last `ui.lines` payloads, oldest first, wrapped; an `E ` line red, a `W ` line amber, and a Clear button under it |
+| `log` | one `lv_label` per line in a scrolling box, in the UI font: the last `ui.lines` payloads, oldest first, each wrapped under its start; an `E ` line red, a `W ` line amber (a label each: LVGL's recolour mismeasures lines it wraps), and a Clear button under the box |
 | `table` | `lv_list` of rows; a row opens its element as a page |
 | `link` | a menu entry with an online dot |
 | `confirm` | `lv_msgbox` |

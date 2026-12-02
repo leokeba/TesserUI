@@ -1954,25 +1954,17 @@ void LvglUi::log(lv_obj_t* parent, const Item& item) {
     lv_obj_set_size(box, LV_PCT(100), m_.compact ? 84 : 120);
     lv_obj_set_style_radius(box, 4, 0);
     lv_obj_set_style_pad_all(box, 4, 0);
+    lv_obj_set_style_pad_row(box, 0, 0);
     lv_obj_set_scroll_dir(box, LV_DIR_VER);
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_bg_color(box, lv_palette_darken(LV_PALETTE_GREY, 4), 0);
-    lv_obj_t* text = lv_label_create(box);
-    lv_obj_set_width(text, LV_PCT(100));
-    lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_WRAP);
-#if LV_FONT_MONTSERRAT_12
-    lv_obj_set_style_text_font(text, &lv_font_montserrat_12, 0);
-#endif
-    lv_label_set_recolor(text, true);  // an ESP-IDF error or warning line, in colour
-    lv_label_set_text(text, "");
 
     auto entry = std::make_unique<Log>();
     entry->path = item.path;
     entry->lines = item.lines ? item.lines : 100;
     entry->toast = item.toast;
     entry->box = box;
-    entry->label = text;
     Log* log = entry.get();
     logs_.push_back(std::move(entry));
 
@@ -1993,7 +1985,7 @@ void LvglUi::log(lv_obj_t* parent, const Item& item) {
             l->line.clear();
             l->length.clear();
             l->bytes = 0;
-            lv_label_set_text(l->label, "");
+            lv_obj_clean(l->box);
         },
         LV_EVENT_CLICKED, log);
 }
@@ -2009,30 +2001,42 @@ void LvglUi::logAppend(Log& l, const std::string& line) {
         l.bytes -= l.length.front();
         l.line.erase(l.line.begin());
         l.length.erase(l.length.begin());
-        if (l.line.empty()) break;
     }
     logRender(l);
 }
 
-// Its lines into one label, ESP-IDF's error and warning lines in colour
-// (section 4). The box follows the last line unless it was scrolled up.
+void LvglUi::logClear(Log& l) {
+    l.line.clear();
+    l.length.clear();
+    l.bytes = 0;
+    lv_obj_clean(l.box);
+}
+
+// A label per line: a wrapped label with LVGL's recolour breaks its lines
+// wrong (the colour commands count as text when measuring), and a line's
+// own label gives its colour exactly. The box scrolls, so only the last
+// few are drawn; the rest are kept as strings for when the box grows.
 void LvglUi::logRender(Log& l) {
     bool atEnd = lv_obj_get_scroll_bottom(l.box) <= 2;
-    std::string text;
-    for (const std::string& line : l.line) {
-        if (!text.empty()) text += '\n';
-        // ESP-IDF's levels (section 4): an error red, a warning amber. A
-        // line with a '#' of its own is left plain: LVGL's recolour reads
-        // one as a colour's start.
-        const char* tint = nullptr;
-        if (line.size() > 1 && line[0] == 'E' && line[1] == ' ') tint = "#f44336 ";
-        if (line.size() > 1 && line[0] == 'W' && line[1] == ' ') tint = "#ffb300 ";
-        if (tint && line.find('#') != std::string::npos) tint = nullptr;
-        if (tint) text += tint;
-        text += line;
-        if (tint) text += '#';
+    lv_obj_clean(l.box);
+    constexpr size_t kDrawn = 12;
+    size_t from = l.line.size() > kDrawn ? l.line.size() - kDrawn : 0;
+    for (size_t i = from; i < l.line.size(); i++) {
+        const std::string& line = l.line[i];
+        lv_obj_t* row_ = lv_label_create(l.box);
+        lv_obj_set_width(row_, LV_PCT(100));
+        lv_label_set_long_mode(row_, LV_LABEL_LONG_MODE_WRAP);
+#if LV_FONT_MONTSERRAT_12
+        lv_obj_set_style_text_font(row_, &lv_font_montserrat_12, 0);
+#endif
+        // ESP-IDF's levels (section 4): an error red, a warning amber.
+        if (line.size() > 1 && line[0] == 'E' && line[1] == ' ') {
+            lv_obj_set_style_text_color(row_, lv_palette_main(LV_PALETTE_RED), 0);
+        } else if (line.size() > 1 && line[0] == 'W' && line[1] == ' ') {
+            lv_obj_set_style_text_color(row_, lv_palette_main(LV_PALETTE_AMBER), 0);
+        }
+        setLabel(row_, fit(line).c_str());
     }
-    lv_label_set_text(l.label, fit(text).c_str());
     if (atEnd) lv_obj_scroll_to_y(l.box, LV_COORD_MAX, LV_ANIM_OFF);
 }
 
