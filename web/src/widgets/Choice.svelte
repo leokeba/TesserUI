@@ -1,6 +1,7 @@
 <script lang="ts">
   import { useSession } from '../shared.svelte';
   import type { WidgetProps } from './types';
+  import { choiceLabel } from '../model/model';
   let { leaf, value, set, disabled, id }: WidgetProps = $props();
   const session = useSession();
   // ui.options: the fixed choices, then the keyed list's current keys, or
@@ -18,7 +19,12 @@
             const v = leaf.optionsValue ? (c as unknown as Record<string, unknown>)[leaf.optionsValue] : k;
             return typeof v === 'string' ? [{ value: v, label: (c.tree?.label ?? c.label ?? k) + (c.online === false ? ` (${session.t('offline')})` : '') }] : [];
           })
-        : (Array.isArray(list) && s?.key ? list.map((e) => e?.[s.key!]).filter((k) => typeof k === 'string') : []).map((k) => ({ value: k, label: k }));
+        : Array.isArray(list) && s?.key
+          ? list.flatMap((e) => {
+              const k = e?.[s.key!];
+              return typeof k === 'string' ? [{ value: k, label: choiceLabel(k, e, leaf.optionsLabel ?? [], s.items) }] : [];
+            })
+          : [];
     return [...fixed, ...more.filter((m) => !fixed.some((o) => o.value === m.value))];
   });
 </script>

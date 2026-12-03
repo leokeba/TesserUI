@@ -147,6 +147,7 @@ struct Item {
     bool hasOptions = false;  // `options` applies, even empty
     std::string optionsFrom;  // ui.options: the keyed list whose keys are choices too
     std::string optionsValue; // ...or the field of an object's children the choice writes
+    std::vector<std::string> optionsLabel;  // ui.optionsLabel: the row fields a choice's label shows after its key
     bool secret = false;
     bool deferred = false;
     bool submit = false;
@@ -250,6 +251,11 @@ std::string formatShown(double v, const Item& leaf);
 // An instant (ui.format "datetime"): local "YYYY-MM-DD HH:MM", or "—" for none.
 std::string formatDatetime(JsonVariantConst v, const std::string& unit);
 std::string formatNumber(double v, const Item& leaf);
+// A keyed list row's choice label (ui.optionsLabel): the key, then the named
+// fields as values are shown elsewhere, empty ones skipped, joined by " · ".
+// `items` is the row's schema (its children give the units).
+std::string choiceLabel(std::string_view key, JsonObjectConst row, const std::vector<std::string>& fields,
+                        JsonObjectConst items);
 // 1536 -> "1.5 KB", 2031616 -> "1.94 MB".
 std::string formatBytes(int64_t n);
 // 59 -> "59 s", 3725 -> "1 h 2 min", 90061 -> "1 d 1 h".

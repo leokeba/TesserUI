@@ -2,7 +2,7 @@
 // (§6.1). Pure functions, shared by every page and view.
 
 import { parseConditions, resolvePath, type Condition } from './conditions';
-import { decimalsOf, humanize } from './format';
+import { decimalsOf, formatValue, humanize } from './format';
 import { isEntry, isSubEntry } from './menu';
 import { higher, isUnder, joinPath, parentPath, type Hint, type Level, type Schema } from './schema';
 
@@ -99,6 +99,8 @@ export interface Leaf extends Base {
   // A keyed list whose current keys are choices too, after `options`.
   optionsFrom?: string;
   optionsValue?: string;
+  // ui.optionsLabel: the fields of a keyed list's rows a choice's label shows after its key.
+  optionsLabel?: string[];
   confirm?: string;
   // Never read back: an empty password field.
   secret?: boolean;
@@ -257,9 +259,14 @@ function fits(w: string, s: Schema, type: string, editable: boolean, hasRange: b
 
 export function optionsOf(s: Schema): Option[] | undefined {
   if (!s.enum) {
-    // Choices among a keyed list's keys (ui.options), after fixed extras.
+    // Choices among a keyed list's keys (ui.options), after fixed extras. A
+    // writable one with a placeholder offers the empty value first, labelled
+    // with it, so the value can go back to empty (DESIGN.md §5.2).
+    if (!uiStr(s, 'options')) return undefined;
+    const blank = uiStr(s, 'placeholder');
     const extra = uiStr(s, 'optionsExtra');
-    return uiStr(s, 'options') ? (extra?.split(',') ?? []).map((v) => ({ value: v.trim(), label: v.trim() })) : undefined;
+    const fixed = (extra?.split(',') ?? []).map((v) => ({ value: v.trim(), label: v.trim() }));
+    return blank && s.writable ? [{ value: '', label: blank }, ...fixed] : fixed;
   }
   const labels = uiStr(s, 'labels')?.split(',');
   return s.enum.map((v, i) => ({ value: v, label: labels?.[i]?.trim() || v }));
@@ -416,7 +423,23 @@ function choices(leaf: Leaf, s: Schema, parent: string) {
     // writes (a remote node's "id", its MAC), instead of their names.
     const by = uiStr(s, 'optionsValue');
     if (by) leaf.optionsValue = by;
+    const fields = uiStr(s, 'optionsLabel');
+    if (fields) leaf.optionsLabel = fields.split(',').map((f) => f.trim()).filter(Boolean);
   }
+}
+
+// A choice's label from a keyed list's row (ui.optionsLabel): its key, then
+// the named fields as values are shown elsewhere (units included), empty
+// ones skipped, joined by " · ". `items` is the row's schema.
+export function choiceLabel(key: string, row: Record<string, unknown>, fields: string[], items?: Schema): string {
+  const parts = [key];
+  for (const f of fields) {
+    const v = row[f];
+    if (v === undefined || v === null || v === '') continue;
+    const leaf = buildLeaf(f, '', items?.children?.[f] ?? { type: typeof v === 'number' ? 'number' : 'string' }, '');
+    parts.push(formatValue(v, leaf));
+  }
+  return parts.join(' · ');
 }
 
 function number(leaf: Leaf, s: Schema) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildMenu, parseRoute } from '../src/model/menu';
 import { relocate } from '../src/model/views';
-import { buildLeaf, buildPage, depthOf, inferWidget, placeCards, visiblePaths, weight, type Leaf, type Section } from '../src/model/model';
+import { buildLeaf, buildPage, choiceLabel, depthOf, inferWidget, placeCards, visiblePaths, weight, type Leaf, type Section } from '../src/model/model';
 import { isCut, mergeSchema, remoteOf, schemaAt, type Schema } from '../src/model/schema';
 import { fixture } from './fixtures';
 
@@ -109,6 +109,30 @@ describe('widget inference (DESIGN §4)', () => {
     // Relative like a condition's, absolute within the node's tree.
     expect(buildLeaf('t', '/peers/p/h/t', { ...s, ui: { options: '../d' } }, '/peers/p/h', '/peers/p').optionsFrom).toBe('/peers/p/d');
     expect(buildLeaf('t', '/peers/p/h/t', { ...s, ui: { options: '/d' } }, '/peers/p/h', '/peers/p')).toMatchObject({ optionsFrom: '/peers/p/d', options: [] });
+  });
+  it('offers an empty choice labelled with the placeholder, first (ui.placeholder with ui.options)', () => {
+    const s: Schema = { type: 'string', writable: true, ui: { options: '/networks', placeholder: 'any', optionsExtra: 'Sun' } };
+    expect(leaf(s).options).toEqual([
+      { value: '', label: 'any' },
+      { value: 'Sun', label: 'Sun' },
+    ]);
+    // Only a writable one: a read-only choice can't be set to empty.
+    expect(leaf({ ...s, writable: false }).options).toEqual([{ value: 'Sun', label: 'Sun' }]);
+    expect(leaf({ ...s, ui: { options: '/networks', placeholder: 'any' } }).options).toEqual([{ value: '', label: 'any' }]);
+  });
+  it("labels a keyed list's rows with ui.optionsLabel: the key, then the fields, units included, empty ones skipped", () => {
+    const row: Schema = {
+      type: 'object',
+      children: { ssid: { type: 'string' }, channel: { type: 'integer' }, rssi: { type: 'integer', unit: 'dBm' }, hidden: { type: 'boolean' } },
+    };
+    const l = leaf({ type: 'string', writable: true, ui: { options: '/wifi/accessPoints', optionsLabel: 'ssid, channel, rssi' } });
+    expect(l.optionsLabel).toEqual(['ssid', 'channel', 'rssi']);
+    expect(choiceLabel('3a:07:16:43:fd:24', { ssid: 'Home', channel: 6, rssi: -52 }, l.optionsLabel!, row)).toBe(
+      '3a:07:16:43:fd:24 · Home · 6 · -52 dBm',
+    );
+    // Empty values are skipped; a field the row doesn't have is too; no fields is the key alone.
+    expect(choiceLabel('aa:bb', { ssid: '', channel: 1 }, ['ssid', 'channel', 'nope'], row)).toBe('aa:bb · 1');
+    expect(choiceLabel('aa:bb', { ssid: 'Home' }, [], row)).toBe('aa:bb');
   });
 });
 

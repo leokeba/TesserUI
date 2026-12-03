@@ -3658,12 +3658,18 @@ void LvglUi::loadChoices(Bound& b) {
         const char* key = schema["key"];
         if (type && strcmp(type, "list") == 0 && key) {
             std::string k = key;
-            client_.get(from, [this, alive, gen, done, k](Status st, JsonVariantConst list) {
+            // The row's schema, for the units of ui.optionsLabel's fields: kept
+            // for the list's answer, which comes later.
+            auto rowSchema = std::make_shared<JsonDocument>();
+            rowSchema->set(schema["items"]);
+            const Item& item = *bound_[index]->item;
+            std::vector<std::string> fields = item.optionsLabel;
+            client_.get(from, [this, alive, gen, done, k, fields, rowSchema](Status st, JsonVariantConst list) {
                 if (alive.expired() || gen != gen_ || st != Status::Ok) return;
                 std::vector<model::Option> found;
                 for (JsonVariantConst e : list.as<JsonArrayConst>()) {
                     const char* v = e[k];
-                    if (v) found.push_back({v, v});
+                    if (v) found.push_back({v, model::choiceLabel(v, e.as<JsonObjectConst>(), fields, rowSchema->as<JsonObjectConst>())});
                 }
                 done(std::move(found));
             });

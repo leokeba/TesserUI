@@ -377,3 +377,32 @@ TEST(model_conditions) {
     CHECK(!all("missing=1"));
     CHECK(!all("missing!=1"));
 }
+
+// ui.options's empty choice (ui.placeholder, writable) and ui.optionsLabel:
+// the same as the web renderer's model (DESIGN.md §5.2).
+TEST(model_options_placeholder_and_label) {
+    JsonDocument d;
+    deserializeJson(d, R"({"type":"string","writable":true,"ui":{"options":"/wifi/accessPoints",)"
+                       R"("placeholder":"any","optionsExtra":"Sun","optionsLabel":"ssid, channel, rssi"}})");
+    Item leaf = buildLeaf("bssid", "/wifi/bssid", d.as<JsonObjectConst>(), "/wifi");
+    CHECK_EQ(leaf.options.size(), size_t(2));
+    CHECK_EQ(leaf.options[0].value, "");
+    CHECK_EQ(leaf.options[0].label, "any");
+    CHECK_EQ(leaf.options[1].value, "Sun");
+    CHECK_EQ(leaf.optionsFrom, "/wifi/accessPoints");
+    CHECK_EQ(leaf.optionsLabel.size(), size_t(3));
+    CHECK_EQ(leaf.optionsLabel[1], "channel");
+
+    // Read-only: no empty choice, the value can't be set to empty anyway.
+    deserializeJson(d, R"({"type":"string","ui":{"options":"/x","placeholder":"any"}})");
+    CHECK(buildLeaf("bssid", "/wifi/bssid", d.as<JsonObjectConst>(), "/wifi").options.empty());
+
+    JsonDocument row, items;
+    deserializeJson(row, R"({"ssid":"Home","channel":6,"rssi":-52,"hidden":""})");
+    deserializeJson(items, R"({"type":"object","children":{"ssid":{"type":"string"},"channel":{"type":"integer"},)"
+                           R"("rssi":{"type":"integer","unit":"dBm"},"hidden":{"type":"string"}}})");
+    std::vector<std::string> fields = {"ssid", "channel", "rssi", "hidden", "missing"};
+    CHECK_EQ(choiceLabel("3a:07:16:43:fd:24", row.as<JsonObjectConst>(), fields, items.as<JsonObjectConst>()),
+             "3a:07:16:43:fd:24 \xC2\xB7 Home \xC2\xB7 6 \xC2\xB7 -52 dBm");
+    CHECK_EQ(choiceLabel("aa:bb", row.as<JsonObjectConst>(), {}, items.as<JsonObjectConst>()), "aa:bb");
+}

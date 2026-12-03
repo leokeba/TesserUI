@@ -226,6 +226,10 @@ bool optionsOf(JsonObjectConst s, std::vector<Option>& out) {
     JsonArrayConst values = s["enum"];
     if (values.isNull()) {
         if (!nonEmpty(uiStr(s, "options"))) return false;
+        // A writable one with a placeholder offers the empty value first,
+        // labelled with it (DESIGN.md §5.2).
+        const char* blank = uiStr(s, "placeholder");
+        if (blank && *blank && s["writable"].as<bool>()) out.push_back({"", blank});
         if (const char* extra = uiStr(s, "optionsExtra")) {
             for (std::string_view v : split(extra, ',')) {
                 std::string t(trim(v));
@@ -347,6 +351,12 @@ struct Builder {
             leaf.optionsFrom = resolvePath(from, parent, root);
             if (const char* by = uiStr(s, "optionsValue")) {
                 if (*by) leaf.optionsValue = by;
+            }
+            if (const char* fields = uiStr(s, "optionsLabel")) {
+                for (std::string_view f : split(fields, ',')) {
+                    std::string t(trim(f));
+                    if (!t.empty()) leaf.optionsLabel.push_back(t);
+                }
             }
         }
     }
@@ -1437,6 +1447,19 @@ std::string formatNumber(double v, const Item& leaf) {
 // An instant (ui.format "datetime"): an epoch in seconds (milliseconds with
 // unit "ms") as the local "YYYY-MM-DD HH:MM", an ISO 8601 string as its date
 // and minutes; 0 or "" is none (—).
+std::string choiceLabel(std::string_view key, JsonObjectConst row, const std::vector<std::string>& fields,
+                        JsonObjectConst items) {
+    std::string label(key);
+    for (const std::string& f : fields) {
+        JsonVariantConst v = row[f.c_str()];
+        if (v.isNull() || (v.is<const char*>() && !*v.as<const char*>())) continue;
+        Item leaf = buildLeaf(f, "", items["children"][f.c_str()].as<JsonObjectConst>(), "");
+        label += " \xC2\xB7 ";
+        label += formatValue(v, leaf);
+    }
+    return label;
+}
+
 std::string formatDatetime(JsonVariantConst v, const std::string& unit) {
     if (v.is<const char*>()) {
         std::string s = v.as<const char*>();
