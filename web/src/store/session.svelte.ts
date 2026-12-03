@@ -228,10 +228,13 @@ export class Session extends Schemas {
     if (t === 'serial' || t === 'ble') return; // waits for useSerial() or useBle()
     if (this.config.transport === 'http' || !this.config.ws) return this.use(this.httpClient());
     const ws = new EnvelopeClient('ws', () => webSocketLink(this.wsUrl()));
+    // A serial port through the bridge (its api is /s) has no HTTP: the bridge
+    // answers /s only over a WebSocket, so its link retries instead.
+    const serial = /\/s$/.test(this.config.api);
     // A node without enableWebSocket(), or one that wasn't reachable yet
     // (restarting): fall back to HTTP, and switch back once a WebSocket opens.
     ws.onState((s) => {
-      if (s === 'down' && ws.opened === 0 && this.client === ws && !this.closed) {
+      if (s === 'down' && ws.opened === 0 && this.client === ws && !this.closed && !serial) {
         // Switch first: closing emits 'down' again.
         this.use(this.httpClient());
         ws.close();

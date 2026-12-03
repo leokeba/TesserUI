@@ -475,7 +475,7 @@ web/
 ### 9.2 Client
 
 - **WebSocket** (default): `ws://<host><wsPath>`, one envelope per text frame (TesserAPI §10.1). Numeric ids, a 6 s timeout per request. Notifications are routed by path to the store.
-- **HTTP fallback** when the WebSocket can't connect (a node without `enableWebSocket()`):
+- **HTTP fallback** when the WebSocket can't connect (a node without `enableWebSocket()`), except for a serial port through the bridge (its api ends in `/s`: the bridge serves it over a WebSocket only, so its link retries):
   - reads with `GET <api>/<path>?view=&depth=&keys=`
   - writes with `PUT`
   - the visible page is polled once per second

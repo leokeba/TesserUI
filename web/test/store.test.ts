@@ -354,6 +354,37 @@ describe('session: transport fallback', () => {
   });
 });
 
+describe('session: a serial port through the bridge', () => {
+  it('stays on its WebSocket: the bridge has no HTTP for /s, so it never falls back', async () => {
+    const { Session } = await import('../src/store/session.svelte');
+    const sockets: { onclose?: () => void }[] = [];
+    class FailingSocket {
+      onopen?: () => void;
+      onclose?: () => void;
+      onerror?: () => void;
+      onmessage?: () => void;
+      constructor() {
+        sockets.push(this);
+        setTimeout(() => this.onclose?.(), 0);
+      }
+      close() {}
+      send() {}
+    }
+    vi.stubGlobal('WebSocket', FailingSocket);
+    vi.stubGlobal('location', new URL('http://localhost:8765/'));
+    const fetched: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => (fetched.push(url), Promise.reject(new Error('404'))));
+    const s = new Session({ api: 'http://localhost:8765/s', ws: 'ws://localhost:8765/s/%2Fdev%2Fcu.usbserial-0001', transport: 'ws' });
+    s.start();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sockets.length).toBeGreaterThanOrEqual(1);
+    expect(s.kind).toBe('ws');
+    expect(fetched).toEqual([]);
+    s.close();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('session: lists cut by depth', () => {
   // TesserKIT's /sys/network/wifi/networks, three levels down.
   const networks: Schema = {
