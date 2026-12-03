@@ -97,6 +97,12 @@
 
   async function peek(c: Conn) {
     const s = c.session!;
+    // A serial port through the bridge (its api is /s) has no HTTP: the bridge
+    // lists the port only while it is there, so listed is its answer.
+    if (/\/s$/.test(s.config.api)) {
+      if (!c.live) c.peek = { ok: true };
+      return;
+    }
     // Its own client, closed after: a failed read would probe on otherwise.
     const client = new HttpClient(s.apiUrl(), () => s.token());
     const r = await client.request({ op: 'get', path: '/', view: 'schema', depth: 0 }, 5000);
