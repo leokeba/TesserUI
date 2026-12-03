@@ -808,6 +808,8 @@ struct Secure {
     int locked = 2;
     std::string pick = "Sun";
     std::string slot;  // ui.optionsLabel and an empty choice (ui.placeholder)
+    std::string who = "Moon";
+    std::string only;  // ui.optionsWhere: the rows named as `who`
     std::vector<Source> sources{{"Sun", 120, true}, {"Moon", 200, false}};
     bool flag = false;
     int gated = 5;
@@ -822,6 +824,8 @@ struct Secure {
         s.value("locked", locked).writeAccess(tesser::Access::Admin);
         s.value("pick", pick).ui("options", "/lists/sources");
         s.value("slot", slot).ui("options", "/lists/sources").ui("optionsLabel", "az").ui("placeholder", "any");
+        s.value("who", who);
+        s.value("only", only).ui("options", "/lists/sources").ui("optionsWhere", "name=who");
         s.value("gated", gated).ui("visibleWhen", "/other/flag=true");
         s.value("output", [this] { return output; },
                 [this](double v) {
@@ -975,6 +979,16 @@ TEST(lcd_choices_labelled_by_their_rows) {
     lv_obj_send_event(dd, LV_EVENT_VALUE_CHANGED, nullptr);
     r.screen.run(300, r.each);
     CHECK_EQ(r.node.slot, "");
+}
+
+TEST(lcd_choices_narrowed_by_optionsWhere) {
+    SecureRig r;
+    r.open("/settings");
+    lv_obj_t* dd = r.screen.control("Only");
+    CHECK(dd && lv_obj_check_type(dd, &lv_dropdown_class));
+    if (!dd) return;
+    // Only the row whose name is the page's `who` value ("Moon") is a choice.
+    CHECK_EQ(std::string(lv_dropdown_get_options(dd)), "Moon");
 }
 
 TEST(lcd_conditions_outside_the_page) {

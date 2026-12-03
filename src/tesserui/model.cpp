@@ -358,6 +358,17 @@ struct Builder {
                     if (!t.empty()) leaf.optionsLabel.push_back(t);
                 }
             }
+            // "<row field>=<path>", the path resolved like a condition's (DESIGN.md §5.2).
+            if (const char* where = uiStr(s, "optionsWhere")) {
+                std::string_view w(where);
+                size_t eq = w.find('=');
+                std::string_view field = eq == std::string_view::npos ? std::string_view() : trim(w.substr(0, eq));
+                std::string_view path = eq == std::string_view::npos ? std::string_view() : trim(w.substr(eq + 1));
+                if (!field.empty() && !path.empty()) {
+                    leaf.optionsWhereField = std::string(field);
+                    leaf.optionsWherePath = resolvePath(path, parent, root);
+                }
+            }
         }
     }
 

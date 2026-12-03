@@ -378,6 +378,17 @@ TEST(model_conditions) {
     CHECK(!all("missing!=1"));
 }
 
+// ui.optionsWhere: "<row field>=<path>", the path resolved from the field's parent.
+TEST(model_options_where) {
+    JsonDocument d;
+    deserializeJson(d, R"({"type":"string","writable":true,"ui":{"options":"/wifi/accessPoints","optionsWhere":"ssid=ssid"}})");
+    Item leaf = buildLeaf("bssid", "/wifi/networks/home/bssid", d.as<JsonObjectConst>(), "/wifi/networks/home");
+    CHECK_EQ(leaf.optionsWhereField, "ssid");
+    CHECK_EQ(leaf.optionsWherePath, "/wifi/networks/home/ssid");
+    deserializeJson(d, R"({"type":"string","writable":true,"ui":{"options":"/wifi/accessPoints"}})");
+    CHECK(buildLeaf("bssid", "/wifi/networks/home/bssid", d.as<JsonObjectConst>(), "/wifi/networks/home").optionsWhereField.empty());
+}
+
 // ui.options's empty choice (ui.placeholder, writable) and ui.optionsLabel:
 // the same as the web renderer's model (DESIGN.md §5.2).
 TEST(model_options_placeholder_and_label) {

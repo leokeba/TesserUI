@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildMenu, parseRoute } from '../src/model/menu';
 import { relocate } from '../src/model/views';
-import { buildLeaf, buildPage, choiceLabel, depthOf, inferWidget, placeCards, visiblePaths, weight, type Leaf, type Section } from '../src/model/model';
+import { buildLeaf, buildPage, choiceLabel, depthOf, rowMatches, inferWidget, placeCards, visiblePaths, weight, type Leaf, type Section } from '../src/model/model';
 import { isCut, mergeSchema, remoteOf, schemaAt, type Schema } from '../src/model/schema';
 import { fixture } from './fixtures';
 
@@ -133,6 +133,20 @@ describe('widget inference (DESIGN §4)', () => {
     // Empty values are skipped; a field the row doesn't have is too; no fields is the key alone.
     expect(choiceLabel('aa:bb', { ssid: '', channel: 1 }, ['ssid', 'channel', 'nope'], row)).toBe('aa:bb | 1');
     expect(choiceLabel('aa:bb', { ssid: 'Home' }, [], row)).toBe('aa:bb');
+  });
+  it('keeps the rows whose field equals the value at ui.optionsWhere (resolved like a condition)', () => {
+    const s: Schema = { type: 'string', writable: true, ui: { options: '/wifi/accessPoints', optionsWhere: 'ssid=ssid' } };
+    // The element's own ssid, from the parent the field sits in.
+    expect(buildLeaf('bssid', '/wifi/networks/home/bssid', s, '/wifi/networks/home').optionsWhere).toEqual({
+      field: 'ssid',
+      path: '/wifi/networks/home/ssid',
+    });
+    expect(buildLeaf('bssid', '/wifi/networks/home/bssid', { ...s, ui: { ...s.ui, optionsWhere: 'ssid=/wifi/ssid' } }, '/wifi/networks/home', '/').optionsWhere?.path).toBe('/wifi/ssid');
+    const where = { field: 'ssid', path: '/x' };
+    expect(rowMatches({ ssid: 'Home' }, where, 'Home')).toBe(true);
+    expect(rowMatches({ ssid: 'Office' }, where, 'Home')).toBe(false);
+    // No condition: every row is a choice.
+    expect(rowMatches({ ssid: 'Office' }, undefined, 'Home')).toBe(true);
   });
 });
 

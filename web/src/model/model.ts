@@ -101,6 +101,8 @@ export interface Leaf extends Base {
   optionsValue?: string;
   // ui.optionsLabel: the fields of a keyed list's rows a choice's label shows after its key.
   optionsLabel?: string[];
+  // ui.optionsWhere: a row is a choice only if its field equals the value at path.
+  optionsWhere?: { field: string; path: string };
   confirm?: string;
   // Never read back: an empty password field.
   secret?: boolean;
@@ -425,7 +427,16 @@ function choices(leaf: Leaf, s: Schema, parent: string) {
     if (by) leaf.optionsValue = by;
     const fields = uiStr(s, 'optionsLabel');
     if (fields) leaf.optionsLabel = fields.split(',').map((f) => f.trim()).filter(Boolean);
+    // "<row field>=<path>", the path resolved like a condition's (DESIGN.md §5.2).
+    const where = /^\s*([^=\s]+)\s*=\s*(.+?)\s*$/.exec(uiStr(s, 'optionsWhere') ?? '');
+    if (where) leaf.optionsWhere = { field: where[1], path: resolvePath(where[2], parent, nodeRoot) };
   }
+}
+
+// Whether a keyed list's row is a choice under ui.optionsWhere: its field
+// equals the value at the path (`want`), or there is no such condition.
+export function rowMatches(row: Record<string, unknown>, where: Leaf['optionsWhere'], want: unknown): boolean {
+  return !where || row[where.field] === want;
 }
 
 // A choice's label from a keyed list's row (ui.optionsLabel): its key, then

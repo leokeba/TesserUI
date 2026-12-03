@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { useSession } from '../shared.svelte';
+  import { getContext } from 'svelte';
+  import { DRAFT, reader, useSession, type Draft } from '../shared.svelte';
   import type { WidgetProps } from './types';
-  import { choiceLabel } from '../model/model';
+  import { choiceLabel, rowMatches } from '../model/model';
   let { leaf, value, set, disabled, id }: WidgetProps = $props();
   const session = useSession();
+  const draft = getContext<Draft | undefined>(DRAFT);
+  // ui.optionsWhere compares with what the form holds now (its draft first).
+  const get = reader(session.store, draft);
   // ui.options: the fixed choices, then the keyed list's current keys, or
   // the object's children: the nodes under /peers, offline ones marked, by
   // name or by a field of their schemas (ui.optionsValue: "id").
@@ -13,6 +17,8 @@
     void session.schemaVersion;
     const s = session.schemaAt(leaf.optionsFrom);
     const list = session.store.get(leaf.optionsFrom);
+    const where = leaf.optionsWhere;
+    const want = where ? get(where.path) : undefined;
     const more =
       s?.type === 'object'
         ? Object.entries(s.children ?? {}).flatMap(([k, c]) => {
@@ -22,7 +28,7 @@
         : Array.isArray(list) && s?.key
           ? list.flatMap((e) => {
               const k = e?.[s.key!];
-              return typeof k === 'string' ? [{ value: k, label: choiceLabel(k, e, leaf.optionsLabel ?? [], s.items) }] : [];
+              return typeof k === 'string' && rowMatches(e, where, want) ? [{ value: k, label: choiceLabel(k, e, leaf.optionsLabel ?? [], s.items) }] : [];
             })
           : [];
     return [...fixed, ...more.filter((m) => !fixed.some((o) => o.value === m.value))];

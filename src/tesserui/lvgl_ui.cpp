@@ -3664,12 +3664,28 @@ void LvglUi::loadChoices(Bound& b) {
             rowSchema->set(schema["items"]);
             const Item& item = *bound_[index]->item;
             std::vector<std::string> fields = item.optionsLabel;
-            client_.get(from, [this, alive, gen, done, k, fields, rowSchema](Status st, JsonVariantConst list) {
+            // ui.optionsWhere: the value the page holds now (only a value on this
+            // page is known here; the LCD narrows when the page loads, not live).
+            std::string whereField = item.optionsWhereField;
+            std::string want;
+            bool filtered = false;
+            if (!whereField.empty() && model::isUnder(item.optionsWherePath, page_.path)) {
+                if (const char* t = valueAt(item.optionsWherePath).as<const char*>()) {
+                    want = t;
+                    filtered = true;
+                }
+            }
+            client_.get(from, [this, alive, gen, done, k, fields, rowSchema, whereField, want, filtered](Status st, JsonVariantConst list) {
                 if (alive.expired() || gen != gen_ || st != Status::Ok) return;
                 std::vector<model::Option> found;
                 for (JsonVariantConst e : list.as<JsonArrayConst>()) {
                     const char* v = e[k];
-                    if (v) found.push_back({v, model::choiceLabel(v, e.as<JsonObjectConst>(), fields, rowSchema->as<JsonObjectConst>())});
+                    if (!v) continue;
+                    if (filtered) {
+                        const char* rowValue = e[whereField];
+                        if (!rowValue || want != rowValue) continue;
+                    }
+                    found.push_back({v, model::choiceLabel(v, e.as<JsonObjectConst>(), fields, rowSchema->as<JsonObjectConst>())});
                 }
                 done(std::move(found));
             });

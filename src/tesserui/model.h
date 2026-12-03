@@ -148,6 +148,8 @@ struct Item {
     std::string optionsFrom;  // ui.options: the keyed list whose keys are choices too
     std::string optionsValue; // ...or the field of an object's children the choice writes
     std::vector<std::string> optionsLabel;  // ui.optionsLabel: the row fields a choice's label shows after its key
+    std::string optionsWhereField;          // ui.optionsWhere: a row is a choice if this field equals...
+    std::string optionsWherePath;           // ...the value at this path (resolved)
     bool secret = false;
     bool deferred = false;
     bool submit = false;

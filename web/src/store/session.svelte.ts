@@ -581,6 +581,8 @@ export class Session extends Schemas {
       if (i.kind === 'leaf') {
         // Bounds that follow another value (ui.bounds), its params' too.
         if (i.bounds) followed.push(i.bounds);
+        // The value a choice list's rows must match (ui.optionsWhere).
+        if (i.optionsWhere) followed.push(i.optionsWhere.path);
         for (const p of i.params ?? []) if (p.bounds) followed.push(p.bounds);
         // An object's children (nodes under /peers): a stub's change, its
         // online state, comes in the object's value.
