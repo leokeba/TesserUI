@@ -430,7 +430,7 @@ function choices(leaf: Leaf, s: Schema, parent: string) {
 
 // A choice's label from a keyed list's row (ui.optionsLabel): its key, then
 // the named fields as values are shown elsewhere (units included), empty
-// ones skipped, joined by " · ". `items` is the row's schema.
+// ones skipped, joined by " | ". `items` is the row's schema.
 export function choiceLabel(key: string, row: Record<string, unknown>, fields: string[], items?: Schema): string {
   const parts = [key];
   for (const f of fields) {
@@ -439,7 +439,7 @@ export function choiceLabel(key: string, row: Record<string, unknown>, fields: s
     const leaf = buildLeaf(f, '', items?.children?.[f] ?? { type: typeof v === 'number' ? 'number' : 'string' }, '');
     parts.push(formatValue(v, leaf));
   }
-  return parts.join(' · ');
+  return parts.join(' | ');
 }
 
 function number(leaf: Leaf, s: Schema) {

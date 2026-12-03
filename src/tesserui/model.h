@@ -252,7 +252,7 @@ std::string formatShown(double v, const Item& leaf);
 std::string formatDatetime(JsonVariantConst v, const std::string& unit);
 std::string formatNumber(double v, const Item& leaf);
 // A keyed list row's choice label (ui.optionsLabel): the key, then the named
-// fields as values are shown elsewhere, empty ones skipped, joined by " · ".
+// fields as values are shown elsewhere, empty ones skipped, joined by " | ".
 // `items` is the row's schema (its children give the units).
 std::string choiceLabel(std::string_view key, JsonObjectConst row, const std::vector<std::string>& fields,
                         JsonObjectConst items);

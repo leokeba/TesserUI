@@ -403,6 +403,6 @@ TEST(model_options_placeholder_and_label) {
                            R"("rssi":{"type":"integer","unit":"dBm"},"hidden":{"type":"string"}}})");
     std::vector<std::string> fields = {"ssid", "channel", "rssi", "hidden", "missing"};
     CHECK_EQ(choiceLabel("3a:07:16:43:fd:24", row.as<JsonObjectConst>(), fields, items.as<JsonObjectConst>()),
-             "3a:07:16:43:fd:24 \xC2\xB7 Home \xC2\xB7 6 \xC2\xB7 -52 dBm");
+             "3a:07:16:43:fd:24 | Home | 6 | -52 dBm");
     CHECK_EQ(choiceLabel("aa:bb", row.as<JsonObjectConst>(), {}, items.as<JsonObjectConst>()), "aa:bb");
 }

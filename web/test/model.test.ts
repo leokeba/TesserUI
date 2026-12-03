@@ -128,10 +128,10 @@ describe('widget inference (DESIGN §4)', () => {
     const l = leaf({ type: 'string', writable: true, ui: { options: '/wifi/accessPoints', optionsLabel: 'ssid, channel, rssi' } });
     expect(l.optionsLabel).toEqual(['ssid', 'channel', 'rssi']);
     expect(choiceLabel('3a:07:16:43:fd:24', { ssid: 'Home', channel: 6, rssi: -52 }, l.optionsLabel!, row)).toBe(
-      '3a:07:16:43:fd:24 · Home · 6 · -52 dBm',
+      '3a:07:16:43:fd:24 | Home | 6 | -52 dBm',
     );
     // Empty values are skipped; a field the row doesn't have is too; no fields is the key alone.
-    expect(choiceLabel('aa:bb', { ssid: '', channel: 1 }, ['ssid', 'channel', 'nope'], row)).toBe('aa:bb · 1');
+    expect(choiceLabel('aa:bb', { ssid: '', channel: 1 }, ['ssid', 'channel', 'nope'], row)).toBe('aa:bb | 1');
     expect(choiceLabel('aa:bb', { ssid: 'Home' }, [], row)).toBe('aa:bb');
   });
 });

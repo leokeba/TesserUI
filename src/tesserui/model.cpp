@@ -1454,7 +1454,7 @@ std::string choiceLabel(std::string_view key, JsonObjectConst row, const std::ve
         JsonVariantConst v = row[f.c_str()];
         if (v.isNull() || (v.is<const char*>() && !*v.as<const char*>())) continue;
         Item leaf = buildLeaf(f, "", items["children"][f.c_str()].as<JsonObjectConst>(), "");
-        label += " \xC2\xB7 ";
+        label += " | ";
         label += formatValue(v, leaf);
     }
     return label;
