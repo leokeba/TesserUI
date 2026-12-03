@@ -1981,11 +1981,11 @@ void LvglUi::log(lv_obj_t* parent, const Item& item) {
     lv_obj_add_event_cb(
         b,
         [](lv_event_t* e) {
-            Log* l = static_cast<Log*>(lv_event_get_user_data(e));
-            l->line.clear();
-            l->length.clear();
-            l->bytes = 0;
-            lv_obj_clean(l->box);
+            Log* target = static_cast<Log*>(lv_event_get_user_data(e));
+            target->line.clear();
+            target->length.clear();
+            target->bytes = 0;
+            lv_obj_clean(target->box);
         },
         LV_EVENT_CLICKED, log);
 }

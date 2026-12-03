@@ -4,8 +4,7 @@
 // around it). For a page that misbehaves on a board: here it runs under
 // the sanitizers, on the board's data.
 //
-//   uv run --with pyserial python scripts/lcd_relay.py /dev/cu.wchusbserial1120 -- \
-//       ./build/tesserui_lcd_relay --shots /tmp/shots /peers/soleil/drivers /peers/soleil/sys/network
+//   uv run --with pyserial python scripts/lcd_relay.py /dev/cu.wchusbserial1120 -- ./build/tesserui_lcd_relay --shots /tmp/shots /peers/soleil/drivers /peers/soleil/sys/network
 //
 // Each path is opened in turn (inside /peers/<name> for a peer's, or
 // --root), held for --hold ms, screenshotted, then left.
