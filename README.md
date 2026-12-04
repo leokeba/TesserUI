@@ -171,6 +171,8 @@ The interface's colors (`theme`) and its own text (`strings`) are options too: `
 
 ## Development
 
+For boards by hand, TesserKIT's `tk` flashes with a MAC check, opens the serial console without resetting the board, reads and writes the tree over HTTP or serial, makes backups, and runs host tests and lint for every sibling: see [TesserKIT's docs/DEVELOPING.md](https://github.com/leokeba/TesserKIT/blob/main/docs/DEVELOPING.md).
+
 ```sh
 cd web && pnpm install && pnpm test && pnpm build    # web renderer; regenerates src/tesserui/bundle/tesserui_bundle.h
 pnpm dev                                              # then http://localhost:5173/?api=http://<node-ip>/api
