@@ -2,7 +2,7 @@
 // what is on screen, fed by snapshots and merge-patch notifications, with
 // optimistic writes reconciled against the device's read-back values.
 
-import { errorBody, errorText, type Client, type Notification, type Reply } from '../client/types';
+import { errorBody, errorText, reason, type Client, type Notification, type Reply } from '../client/types';
 import { isObject, parse, stringify } from '../client/json';
 import { isUnder, parentPath, segments } from '../model/schema';
 import { Toasts } from './toasts.svelte';
@@ -19,6 +19,23 @@ type Tree = Record<string, unknown> | unknown[];
 
 const MAX_EVENTS = 8;
 let eventCount = 0;
+
+// A write the gateway's relay gave up on: it waited for a remote node that
+// didn't answer (TesserAPI's timeout with reason no_answer, §10.1.2). The
+// write may have landed; unreachable and send_failed mean it never left.
+const unconfirmed = (r: Reply) => r.status === 'timeout' && reason(r) === 'no_answer';
+
+// Whether a read-back shows a written value: a scalar as it is, every field
+// of a patch in the object that came back (a patch's fields sit beside
+// untouched ones).
+function showsWrite(sent: unknown, back: unknown): boolean {
+  if (isObject(sent)) {
+    if (!isObject(back)) return false;
+    const b = back as Record<string, unknown>;
+    return Object.entries(sent).every(([k, v]) => showsWrite(v, b[k]));
+  }
+  return back === sent;
+}
 
 export class Store {
   values: Record<string, unknown> = $state({});
@@ -210,9 +227,29 @@ export class Store {
     if (r.status === 'ok') {
       this.succeed(path, r.body);
       this.onWritten?.(path, value);
-    } else this.fail(path, r);
+    } else if (unconfirmed(r)) await this.reconcile(path, value);
+    else this.fail(path, r);
     this.release(path);
     return r;
+  }
+
+  // A write the gateway couldn't confirm (DESIGN.md §7.4): the path is read
+  // back once and shows what the node reports. The write is never sent
+  // again: a set may carry an action (restart, play, factory reset) that
+  // must not run twice. A toast says the write wasn't confirmed, and is
+  // replaced by nothing when the read-back shows the written value.
+  private async reconcile(path: string, value: unknown) {
+    const id = this.toasts.show(this.t("The write wasn't confirmed"), 'warn', path);
+    const back = await this.client().request({ op: 'get', path });
+    if (back.status !== 'ok') return;  // no answer either: the rollback stands, the toast stays
+    if (showsWrite(value, back.body)) {
+      this.toasts.dismiss(id);
+      this.succeed(path, back.body);
+    } else {
+      // The node reports another value: it replaces the optimistic one, and
+      // the toast stays — the write wasn't confirmed.
+      this.confirm(path, path, back.body);
+    }
   }
 
   // A keep-alive (DESIGN.md §7.4): the value again, not an edit. Nothing is

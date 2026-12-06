@@ -135,6 +135,72 @@ describe('store: writes (DESIGN §7.4)', () => {
   });
 });
 
+// A gateway's relay gives up on a remote node after ~3 s (TesserAPI §10.1.2,
+// timeout with reason no_answer): the write may have landed.
+const relayTimeout = (path: string) => ({
+  status: 'timeout',
+  body: { error: 'timeout', reason: 'no_answer', path, message: "the remote node didn't answer" },
+});
+
+describe('store: writes the gateway could not confirm (DESIGN §7.4)', () => {
+  it('reads back a timed-out set once and shows the node\'s value', async () => {
+    const { client, store } = setup();
+    store.apply('/', { led: { on: false } });
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/led/on') : { status: 'ok', body: true });
+    await store.write('/led/on', true);
+    expect(store.get('/led/on')).toBe(true);
+    expect(store.pending['/led/on']).toBeUndefined();
+    expect(store.errors).toEqual({});
+    // It landed: no toast, and the set was never sent again.
+    expect(store.toasts.list).toEqual([]);
+    expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /led/on', 'get /led/on']);
+  });
+  it('toasts the write wasn\'t confirmed when the node reports another value', async () => {
+    const { client, store } = setup();
+    store.apply('/', { led: { on: false } });
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/led/on') : { status: 'ok', body: false });
+    await store.write('/led/on', true);
+    expect(store.get('/led/on')).toBe(false);
+    expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The write wasn't confirmed", path: '/led/on' }]);
+  });
+  it('rolls back and keeps the toast when the read doesn\'t answer either', async () => {
+    const { client, store } = setup();
+    store.apply('/', { led: { on: false } });
+    client.answer = (r) =>
+      r.op === 'set'
+        ? relayTimeout('/led/on')
+        : // The client's own 6 s timeout: no reason, the write's fate unknown.
+          { status: 'timeout', body: { error: 'timeout', message: 'no reply' } };
+    await store.write('/led/on', true);
+    expect(store.get('/led/on')).toBe(false);
+    expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The write wasn't confirmed", path: '/led/on' }]);
+  });
+  it('leaves unreachable alone: no read-back, the error as today', async () => {
+    const { client, store } = setup();
+    store.apply('/', { led: { on: false } });
+    client.answer = (r) =>
+      r.op === 'set'
+        ? { status: 'busy', body: { error: 'busy', reason: 'unreachable', path: '/led/on', message: "couldn't reach the remote node" } }
+        : { status: 'ok', body: true };
+    await store.write('/led/on', true);
+    expect(store.get('/led/on')).toBe(false);
+    expect(store.toasts.list).toMatchObject([{ kind: 'error', text: "couldn't reach the remote node", path: '/led/on' }]);
+    expect(client.sent.map((r) => r.op)).toEqual(['set']);
+  });
+  it('leaves send_failed alone: the link never delivered, the error as today', async () => {
+    const { client, store } = setup();
+    store.apply('/', { led: { on: false } });
+    client.answer = (r) =>
+      r.op === 'set'
+        ? { status: 'timeout', body: { error: 'timeout', reason: 'send_failed', path: '/led/on', message: "the link couldn't deliver" } }
+        : { status: 'ok', body: true };
+    await store.write('/led/on', true);
+    expect(store.get('/led/on')).toBe(false);
+    expect(store.toasts.list).toMatchObject([{ kind: 'error', text: "the link couldn't deliver", path: '/led/on' }]);
+    expect(client.sent.map((r) => r.op)).toEqual(['set']);
+  });
+});
+
 describe('store: events and charts', () => {
   it('routes events to the nearest visible path', () => {
     const { store } = setup();
