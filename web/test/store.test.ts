@@ -175,6 +175,23 @@ describe('store: writes the gateway could not confirm (DESIGN §7.4)', () => {
     expect(store.get('/led/on')).toBe(false);
     expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The write wasn't confirmed", path: '/led/on' }]);
   });
+  it('reads back a patch write and shows the node\'s object when its fields landed', async () => {
+    const { client, store } = setup();
+    store.apply('/', { form: { a: 0, b: 2 } });
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/form') : { status: 'ok', body: { a: 1, b: 2 } });
+    await store.write('/form', { a: 1 });
+    expect(store.get('/form')).toEqual({ a: 1, b: 2 });
+    expect(store.toasts.list).toEqual([]);
+    expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /form', 'get /form']);
+  });
+  it('toasts the patch wasn\'t confirmed when a field did not land', async () => {
+    const { client, store } = setup();
+    store.apply('/', { form: { a: 0, b: 2 } });
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/form') : { status: 'ok', body: { a: 0, b: 2 } });
+    await store.write('/form', { a: 1 });
+    expect(store.get('/form')).toEqual({ a: 0, b: 2 });
+    expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The write wasn't confirmed", path: '/form' }]);
+  });
   it('leaves unreachable alone: no read-back, the error as today', async () => {
     const { client, store } = setup();
     store.apply('/', { led: { on: false } });
