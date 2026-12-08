@@ -72,6 +72,36 @@ test('browses, uploads, edits, moves and deletes files, the folder in the route'
   await expect(rows(page).first()).toHaveText(/^img/);
 });
 
+// A new file is created by its first save, at the name asked for
+// (DESIGN.md §4.1): the route names it, the folder shown is its parent,
+// and leaving it (Back) returns to the folder's listing — the editor of
+// a file that isn't there doesn't follow.
+test('a new file is created by its first save, and Back leaves its editor', async ({ page }) => {
+  const answers: string[] = [];
+  page.on('dialog', (d) => (d.type() === 'prompt' ? d.accept(answers.shift()) : d.accept()));
+  await open(page);
+  answers.push('draft.txt');
+  await page.getByRole('button', { name: 'New file' }).click();
+  await expect(page).toHaveURL(/#\/files\/~\/draft\.txt$/);
+  const text = page.locator('.editor textarea');
+  await expect(text).toBeVisible();
+  // The folder shown is the parent: one breadcrumb, the root's.
+  await expect(page.locator('.files .crumbs a')).toHaveCount(1);
+  await text.fill('a new file\n');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.editor strong')).toHaveText('draft.txt');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(rows(page).filter({ hasText: 'draft.txt' })).toHaveText(/11 B/);
+
+  // Back from a new file's editor leaves it for the folder's listing.
+  answers.push('second.txt');
+  await page.getByRole('button', { name: 'New file' }).click();
+  await expect(text).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('.editor')).toHaveCount(0);
+  await expect(rows(page).filter({ hasText: 'draft.txt' })).toBeVisible();
+});
+
 test('a file node of text opens in the editor', async ({ page }) => {
   await open(page, '#/system');
   await page.getByRole('button', { name: 'Edit' }).click();

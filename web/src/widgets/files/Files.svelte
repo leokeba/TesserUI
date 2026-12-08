@@ -33,7 +33,10 @@
   const kids: Record<string, Entry[]> = $state({});
   const unfolded: Record<string, boolean> = $state({ '/': true });
   let file: Entry | null = $state(null);
-  let fresh = $state(false);
+  // The path of a new file, not on the device yet: '' when none. It ends
+  // with its first save or its closing; navigating away leaves it be, and
+  // only the route naming it opens the new file's editor.
+  let fresh = $state('');
   async function list(p: string): Promise<boolean> {
     const r = await session.store.call(node('list'), p);
     if (r.status === 'ok') kids[p] = sorted((r.body as { entries?: Entry[] })?.entries ?? []);
@@ -43,12 +46,14 @@
 
   // The route names a folder, or a file in one: the folder is listed,
   // and a file opens over it.
-  const dir = $derived(at === '/' || kids[at] || !kids[parentOf(at)]?.some((e) => e.name === nameOf(at) && !e.dir) ? at : parentOf(at));
+  // A new file's route names the file itself, which the device has yet to
+  // create: the folder shown is its parent.
+  const dir = $derived(fresh === at ? parentOf(at) : (at === '/' || kids[at] || !kids[parentOf(at)]?.some((e) => e.name === nameOf(at) && !e.dir) ? at : parentOf(at)));
   $effect(() => {
     const p = at;
     untrack(async () => {
       // A new file isn't on the device yet.
-      if (fresh) return void (file = { name: nameOf(p), size: 0, dir: false, modified: 0 });
+      if (fresh === p) return void (file = { name: nameOf(p), size: 0, dir: false, modified: 0 });
       if (!kids[p] && !(await list(p)) && p !== '/') {
         delete store.errors[leaf.path];
         await list(parentOf(p));
@@ -103,7 +108,7 @@
     const p = join(dir, name);
     if (folder) return (await call('mkdir', p)) && list(dir);
     if (kids[dir]?.some((e) => e.name === name) && !confirm(t('Replace {name}?', { name }))) return;
-    fresh = true;
+    fresh = p;
     go(p);
   }
 
@@ -157,7 +162,7 @@
       <a href={href('/')} aria-current={dir === '/' ? 'page' : undefined}><Icon name="folder" />/</a>
       {@render tree('/')}
     </nav>
-    {#if file && (isText(file.name) || fresh)}
+    {#if file && (isText(file.name) || fresh === join(dir, file.name))}
       {@const E = editor()}
       {@const p = join(dir, file.name)}
       <!-- An editor per file: one file's state never reaches another's. -->
@@ -166,10 +171,10 @@
           path={node('file')}
           filename={p}
           name={file.name}
-          fresh={fresh}
+          fresh={fresh === p}
           stamp={file}
           check={async () => ((await list(dir)) ? kids[dir].find((e) => e.name === file?.name) : undefined)}
-          close={() => ((fresh = false), go(dir))}
+          close={() => ((fresh = ''), go(dir))}
         />
       {/key}{/if}
     {:else}
