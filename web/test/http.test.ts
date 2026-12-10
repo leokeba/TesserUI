@@ -3,6 +3,9 @@ import { HttpClient } from '../src/client/http';
 import type { Notification } from '../src/client/types';
 import { EVENTS, TOASTS } from '../src/store/subs';
 
+// Whether a request is a streamed subscription: the bare flag, last.
+const isSub = (url: string) => /[?&]sub$/.test(url);
+
 // A streamed response whose chunks are pushed by the test.
 function streamed() {
   let ctl!: ReadableStreamDefaultController<Uint8Array>;
@@ -29,7 +32,7 @@ describe('HTTP: the events stream', () => {
       calls.push({ url, init });
       init.signal?.addEventListener('abort', () => calls.push({ url: 'aborted', init }));
       // Only streams are answered: the client's own probes fail.
-      const a = url.includes('?sub') ? answers.shift() : undefined;
+      const a = isSub(url) ? answers.shift() : undefined;
       return a ? Promise.resolve(a()) : Promise.reject(new Error('offline'));
     });
   });
@@ -45,7 +48,7 @@ describe('HTTP: the events stream', () => {
     const got: Notification[] = [];
     c.onNotify((n) => got.push(n));
     expect(await c.request(TOASTS)).toEqual({ status: 'ok', body: null });
-    expect(calls[0].url).toBe('http://node.local/api/?sub&interval=60000&events=toast&changes=false&snapshot=false');
+    expect(calls[0].url).toBe('http://node.local/api/?interval=60000&events=toast&changes=false&snapshot=false&sub');
     expect(calls[0].init.method).toBe('GET');
     expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
     // Lines split across chunks, keepalives, 64-bit values.
@@ -86,18 +89,18 @@ describe('HTTP: the events stream', () => {
     await flush();
     // The node is away a second, then answers.
     await vi.advanceTimersByTimeAsync(1000);
-    expect(calls.filter((x) => x.url.includes('?sub')).length).toBe(2);
+    expect(calls.filter((x) => isSub(x.url)).length).toBe(2);
     answers.push(() => streamed().res);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(calls.filter((x) => x.url.includes('?sub')).length).toBe(3);
+    expect(calls.filter((x) => isSub(x.url)).length).toBe(3);
     // Silence: dropped and opened again.
     answers.push(() => streamed().res);
     await vi.advanceTimersByTimeAsync(40000);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(calls.filter((x) => x.url.includes('?sub')).length).toBe(4);
+    expect(calls.filter((x) => isSub(x.url)).length).toBe(4);
     await c.request({ op: 'unsub', path: '/' });
     await vi.advanceTimersByTimeAsync(120000);
-    expect(calls.filter((x) => x.url.includes('?sub')).length).toBe(4);
+    expect(calls.filter((x) => isSub(x.url)).length).toBe(4);
   });
 
   it('replaces its stream on a new sub', async () => {
@@ -116,7 +119,7 @@ describe('HTTP: the events stream', () => {
     b.push('{"op":"event","path":"/b","body":1}\n');
     await flush();
     expect(got).toEqual(['/b']);
-    expect(calls.filter((x) => x.url.includes('?sub')).length).toBe(2);
+    expect(calls.filter((x) => isSub(x.url)).length).toBe(2);
   });
 
   // DESIGN §9.2: a node that doesn't answer is probed every 2 s, until closed.

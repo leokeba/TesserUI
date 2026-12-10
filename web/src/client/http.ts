@@ -97,7 +97,9 @@ export class HttpClient implements Client {
     const headers: Record<string, string> = {};
     const token = this.token();
     if (token) headers.Authorization = `Bearer ${token}`;
-    const query = [...(r.op === 'sub' ? ['sub'] : []), ...(q.size ? [q] : [])].join('&');
+    // The bare flag goes last: nodes before TesserAPI's own query splitter
+    // (ESP-IDF's) lost the parameter right after it.
+    const query = [...(q.size ? [q] : []), ...(r.op === 'sub' ? ['sub'] : [])].join('&');
     const url = this.api + urlPath(r.path) + (query ? `?${query}` : '');
     const local = isLocal(url);
     const ctl = new AbortController();
