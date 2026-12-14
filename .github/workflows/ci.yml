@@ -41,6 +41,30 @@ jobs:
           name: lcd-shots
           path: lcd-shots
 
+  # Lint what the build jobs never look at: the Python tool scripts,
+  # the shell scripts, and the workflow files themselves. Modelled on
+  # TesserKIT's release.yml (508163a): the versions are pinned so a new
+  # linter release can't break main overnight, and they come from PyPI
+  # through uv, not GitHub's release assets, which refused downloads for
+  # days in December 2026. actionlint checks each run: block with
+  # shellcheck only when it finds one on its PATH (it disables the rule
+  # silently without): shellcheck is installed before it, in the same
+  # uv environment, so it does.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Lint Python with pyflakes
+        run: uvx 'pyflakes==4.1.0' scripts
+      - name: Check shell scripts with shellcheck
+        if: hashFiles('**/*.sh') != ''
+        run: |
+          find . -name '*.sh' -not -path './.git/*' -print0 \
+            | xargs -0 uvx --from 'shellcheck-py==0.11.0.1' shellcheck
+      - name: Check workflows with actionlint
+        run: uv run --no-project --with 'shellcheck-py==0.11.0.1' --with 'actionlint-py==1.7.12.25' actionlint
+
   esp-idf:
     runs-on: ubuntu-latest
     strategy:
@@ -250,7 +274,7 @@ jobs:
   # builds each chip's images, and tags a commit on top of this one stating
   # the version in every file (stamp-command), never pushed to main.
   firmware:
-    needs: [host-tests, esp-idf, web]
+    needs: [host-tests, esp-idf, web, lint]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     # One release at a time, so two pushes never take the same version.
     concurrency:
