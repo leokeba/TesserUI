@@ -652,7 +652,7 @@ const summary = () => {
       consoleErrors: n((e) => e.kind === 'console-error'),
       pageErrors: n((e) => e.kind === 'pageerror'),
       errorToasts: n((e) => e.kind === 'toast' && e.toastKind === 'error'),
-      failedAttempts: n((e) => e.kind === 'attempt' && e.ok === false),
+      failedAttempts: n((e) => e.ok === false), // attempt records carry their scenario's kind (a, b, d, e): no kind filter
     })}`;
   } catch (e) { line += ` (summary failed: ${e.message})`; }
   if (lastError) line += ` FATAL ${String(lastError.message ?? lastError)}`;
