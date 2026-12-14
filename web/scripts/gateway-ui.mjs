@@ -33,7 +33,8 @@
 //
 // Usage: node scripts/gateway-ui.mjs --mode <m> --out <dir> [--a N] [--b N] [--c-min M]
 //                                          [--d N] [--e-min M] [--c-sec S] [--e-sec S]
-// Results (events.jsonl, samples.jsonl, serial.jsonl) go in --out, outside the repository.
+// Results (events.jsonl, samples.jsonl; serial.jsonl for the serial modes, ws.jsonl for
+// the direct ones — the frames the launcher's line carried) go in --out, outside the repo.
 
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
@@ -168,6 +169,50 @@ function startRelay() {
     up.on('close', end);
     up.on('error', end);
     ws.on('close', end);
+  });
+}
+
+// The direct modes have no relay: the launcher's own WebSocket to the board is where its
+// replies come from, so log them frame by frame (ws.jsonl, beside the serial modes'
+// serial.jsonl) and match request/reply by envelope id exactly as the relay does, so the
+// error rows of the run have the same shape in every mode.
+function attachWsLog(page) {
+  const wsPath = `${outDir}/ws.jsonl`;
+  const pending = new Map(); // request id -> {ts, op, path}
+  const frame = (dir, text) => appendFileSync(wsPath, JSON.stringify({ ts: Date.now(), dir, text }) + '\n');
+  page.on('websocket', (ws) => {
+    event('ws', { url: ws.url() });
+    ws.on('framereceived', ({ payload }) => {
+      const text = typeof payload === 'string' ? payload : '';
+      frame('board', text);
+      let m;
+      try { m = JSON.parse(text); } catch { return; }
+      if (typeof m?.id === 'number' && typeof m.status === 'string' && 'body' in m) {
+        const r = pending.get(m.id);
+        pending.delete(m.id);
+        if (!r) return; // a reply to something this run did not ask
+        const lateMs = Date.now() - r.ts;
+        if (m.status !== 'ok' || lateMs > REQUEST_TIMEOUT_MS) {
+          event('reply', {
+            id: m.id, op: r.op, path: r.path, status: m.status,
+            reason: m.body?.error ?? null, message: m.body?.message ?? null,
+            ms: lateMs, timedOutClientSide: lateMs > REQUEST_TIMEOUT_MS,
+          });
+        }
+        // change notifications are in ws.jsonl as raw frames; not events.
+      }
+    });
+    ws.on('framesent', ({ payload }) => {
+      const text = typeof payload === 'string' ? payload : '';
+      frame('page', text);
+      let m;
+      try { m = JSON.parse(text); } catch { return; }
+      if (typeof m?.id === 'number' && m.op) pending.set(m.id, { ts: Date.now(), op: m.op, path: m.path ?? null });
+    });
+    ws.on('close', () => {
+      for (const [id, r] of pending) event('reply', { id, op: r.op, path: r.path, status: 'link-closed', reason: 'the line closed before a reply' });
+      pending.clear();
+    });
   });
 }
 
@@ -482,7 +527,9 @@ async function scenarioE(page, peer, ms) // the peer's tab left open with live v
 }
 
 // Direct-HTTP modes: the board's own page (no bridge, no serial). Peers are the page's
-// tabs there too (#/peers/<name>), so "switching" clicks them as in the serial modes.
+// tabs there too (#/peers/<name>), so "switching" clicks them as in the serial modes;
+// the launcher's WebSocket to the board is logged frame by frame instead of a serial
+// line (attachWsLog): no relay, so no serial.jsonl.
 async function directSetup(page, url) {
   await page.goto(url);
   const t0 = Date.now();
@@ -565,6 +612,7 @@ const main = async () => {
       await startSampler();
       const url = mode === 'http-gateway' ? `http://${C_IP}/` : `http://${D2_IP}/`;
       const { page, close } = await makePage(browser);
+      attachWsLog(page); // before the goto: the launcher's WS opens with the page
       await directSetup(page, url);
       if (mode === 'http-gateway') {
         const d2 = { name: 'devkit-2', suffix: '4a68', mac: D2_MAC };
