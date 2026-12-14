@@ -434,8 +434,10 @@ async function scenarioC(page, tabs, ms) // switch between the gateway's tab and
     const to = tabs[i % tabs.length];
     i++;
     try { await (await tabFor(page, to)).click(); event('switch', { to: to.name }); } catch (e) { event('switch-error', { to: to.name, error: String(e).slice(0, 200) }); }
-    const next = Date.now() + 3000;
-    if (next < tEnd) await sleep(next - Date.now());
+    // Always wait out the interval, up to the end: skipping the wait when the next
+    // switch would pass tEnd turned the last seconds into a tight click loop (a 25 s
+    // smoke made 48 switches instead of 9).
+    await sleep(Math.max(0, Math.min(Date.now() + 3000, tEnd) - Date.now()));
   }
   event('attempt', { kind: 'c-end', switches: i });
 }
@@ -519,8 +521,10 @@ async function directC(page, entries, ms) // switch between the root page and th
       else await (await tabFor(page, entries[i % entries.length])).click({ timeout: 15000 });
       i++;
     } catch (e) { event('switch-error', { error: String(e).slice(0, 200) }); }
-    const next = Date.now() + 3000;
-    if (next < tEnd) await sleep(next - Date.now());
+    // Always wait out the interval, up to the end: skipping the wait when the next
+    // switch would pass tEnd turned the last seconds into a tight click loop (a 25 s
+    // smoke made 48 switches instead of 9).
+    await sleep(Math.max(0, Math.min(Date.now() + 3000, tEnd) - Date.now()));
   }
   event('attempt', { kind: 'c-end', switches: i });
 }
