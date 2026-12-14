@@ -50,6 +50,11 @@ const NEVER_TOUCH = '/dev/serial/by-path/pci-0000:00:14.0-usb-0:10:1.0-port0'; /
 const C_IP = '192.168.10.10';
 const D2_IP = '192.168.10.28';
 const D_IP = '192.168.10.25'; // gledopto-d over Wi-Fi (tesserkit-ce48.local); never open its port
+// The boards' MAC ids, as /sys/peers/status lists them (lowercase, no colons): a peer's
+// mount name under /peers is looked up by it, not guessed from the label.
+const C_MAC = '704bca8fbde4';
+const D2_MAC = 'b0a732144a68';
+const D_MAC = '489d31c5ce48';
 // web/src/client/types.ts: the client gives up on a request after this long.
 const REQUEST_TIMEOUT_MS = 6000;
 const BRIDGE_PORT = 8910;
@@ -203,6 +208,35 @@ async function startSampler() {
 // ---------------------------------------------------------------- the page
 const tabBy = (page, suffix) => page.locator('nav.tabs a', { hasText: suffix }).first();
 const menuLink = (page, name) => page.locator('nav.side a', { hasText: name }).first();
+// The launcher's tabs are <a href="#<path>"> (App.svelte): a peer's tab href is its mount
+// name under /peers, which is not its MAC suffix — devkit-2 is "test1" on gledopto-c and
+// its tab reads "Test Device", so the text matching part 1 used finds no tab any more (its
+// pre-fix smoke: "waiting for locator('nav.side a').filter({ hasText: '4a68' })" timed out
+// on every attempt, and the boards' own pages put peers in tabs, never in the side menu).
+// Resolve each peer's href from the host's own /sys/peers/status before the scenarios;
+// fall back to the text suffix when the host does not list the peer.
+async function resolveTabHrefs(ip, peers) {
+  let status = [];
+  try {
+    status = await (await fetch(`http://${ip}/api/sys/peers/status`, { signal: AbortSignal.timeout(4000) })).json();
+  } catch (e) {
+    event('tabmap', { host: ip, error: String(e.message ?? e) });
+  }
+  const byId = new Map((Array.isArray(status) ? status : []).map((p) => [String(p.id ?? '').toLowerCase(), p.name]));
+  for (const p of peers) {
+    const name = byId.get(p.mac);
+    if (name) p.href = `#/peers/${name}`;
+    event('tabmap', { host: ip, peer: p.name, mac: p.mac, mount: name ?? null, href: p.href ?? null });
+  }
+}
+async function tabFor(page, peer) {
+  if (peer.href) {
+    const byHref = page.locator(`nav.tabs a[href="${peer.href}"]`).first();
+    if ((await byHref.count()) > 0) return byHref;
+    event('tab-miss', { peer: peer.name, href: peer.href }); // the tab is gone: try the text
+  }
+  return tabBy(page, peer.suffix);
+}
 // "The page shows values": live state and at least one non-empty readout.
 const waitForValues = (page, timeoutMs) =>
   page.waitForFunction(
@@ -330,15 +364,15 @@ async function connectSerial(page) {
     event('tabs-timeout', { state, serialFrames: frames });
     throw e;
   }
-  const texts = await page.locator('nav.tabs a').allTextContents();
-  event('tabs', { texts });
+  const tabLinks = await page.locator('nav.tabs a').evaluateAll((els) => els.map((e) => ({ text: (e.textContent ?? '').trim(), href: e.getAttribute('href') })));
+  event('tabs', { texts: tabLinks.map((t) => t.text), hrefs: tabLinks.map((t) => t.href) });
 }
 
 async function scenarioA(page, peer) { // open the peer's tab until its page shows values; time it
   for (let i = 1; i <= N_A; i++) {
     scenario = `a-${peer.name}`;
     const t0 = Date.now();
-    await tabBy(page, peer.suffix).click();
+    await (await tabFor(page, peer)).click();
     try {
       await waitForValues(page, 45000);
       event('attempt', { kind: 'a', peer: peer.name, attempt: i, ok: true, ms: Date.now() - t0 });
@@ -352,7 +386,7 @@ async function scenarioA(page, peer) { // open the peer's tab until its page sho
 async function scenarioB(page, peer) { // write /led/on, see it shown, write it back
   for (let i = 1; i <= N_B; i++) {
     scenario = `b-${peer.name}`;
-    await tabBy(page, peer.suffix).click();
+    await (await tabFor(page, peer)).click();
     try {
       await waitForValues(page, 45000);
     } catch {
@@ -399,7 +433,7 @@ async function scenarioC(page, tabs, ms) // switch between the gateway's tab and
     if (Date.now() >= tEnd) break;
     const to = tabs[i % tabs.length];
     i++;
-    try { await tabBy(page, to.suffix).click(); event('switch', { to: to.name }); } catch (e) { event('switch-error', { to: to.name, error: String(e).slice(0, 200) }); }
+    try { await (await tabFor(page, to)).click(); event('switch', { to: to.name }); } catch (e) { event('switch-error', { to: to.name, error: String(e).slice(0, 200) }); }
     const next = Date.now() + 3000;
     if (next < tEnd) await sleep(next - Date.now());
   }
@@ -410,7 +444,7 @@ async function scenarioD(page, peer) // reload the launcher while on a peer's ta
 {
   for (let i = 1; i <= N_D; i++) {
     scenario = `d-${peer.name}`;
-    await tabBy(page, peer.suffix).click();
+    await (await tabFor(page, peer)).click();
     try { await waitForValues(page, 60000); } catch { event('attempt', { kind: 'd', attempt: i, ok: false, error: 'no values before the reload' }); continue; }
     const t0 = Date.now();
     await page.reload();
@@ -419,7 +453,7 @@ async function scenarioD(page, peer) // reload the launcher while on a peer's ta
     await page.waitForSelector('.state', { timeout: 30000 });
     const t1 = Date.now();
     try {
-      await tabBy(page, peer.suffix).click();
+      await (await tabFor(page, peer)).click();
       await waitForValues(page, 120000);
       event('attempt', { kind: 'd', attempt: i, ok: true, reloadMs: t1 - t0, backToValuesMs: Date.now() - t1 });
     } catch (e) {
@@ -431,7 +465,7 @@ async function scenarioD(page, peer) // reload the launcher while on a peer's ta
 async function scenarioE(page, peer, ms) // the peer's tab left open with live values
 {
   scenario = `e-${peer.name}`;
-  await tabBy(page, peer.suffix).click();
+  await (await tabFor(page, peer)).click();
   try { await waitForValues(page, 60000); } catch { event('attempt', { kind: 'e', ok: false, error: 'no values at the start' }); return; }
   const tEnd = Date.now() + ms;
   let updates = 0;
@@ -445,8 +479,8 @@ async function scenarioE(page, peer, ms) // the peer's tab left open with live v
   event('attempt', { kind: 'e', ok: true, minutes: Math.round(ms / 60000), valueUpdates: updates });
 }
 
-// Direct-HTTP modes: the board's own page (no bridge, no serial). Peers are menu
-// entries there (#/peers/<name>), not tabs; "switching" goes through the menu.
+// Direct-HTTP modes: the board's own page (no bridge, no serial). Peers are the page's
+// tabs there too (#/peers/<name>), so "switching" clicks them as in the serial modes.
 async function directSetup(page, url) {
   await page.goto(url);
   const t0 = Date.now();
@@ -454,7 +488,7 @@ async function directSetup(page, url) {
   event('connect', { mode, msToLive: Date.now() - t0 });
 }
 
-async function directA(page, peer) // open the peer's page from the menu until it shows values; time it
+async function directA(page, peer) // open the peer's tab until its page shows values; time it
 {
   for (let i = 1; i <= N_A; i++) {
     scenario = `a-${peer.name}`;
@@ -462,7 +496,7 @@ async function directA(page, peer) // open the peer's page from the menu until i
     await sleep(500);
     const t0 = Date.now();
     try {
-      await menuLink(page, peer.suffix).click({ timeout: 15000 });
+      await (await tabFor(page, peer)).click({ timeout: 15000 });
       await waitForValues(page, 45000);
       event('attempt', { kind: 'a', peer: peer.name, attempt: i, ok: true, ms: Date.now() - t0 });
     } catch (e) {
@@ -482,7 +516,7 @@ async function directC(page, entries, ms) // switch between the root page and th
     if (Date.now() >= tEnd) break;
     try {
       if (i % (entries.length + 1) === 0) await page.evaluate(() => (location.hash = ''));
-      else await menuLink(page, entries[i % entries.length].suffix).click({ timeout: 15000 });
+      else await (await tabFor(page, entries[i % entries.length])).click({ timeout: 15000 });
       i++;
     } catch (e) { event('switch-error', { error: String(e).slice(0, 200) }); }
     const next = Date.now() + 3000;
@@ -511,9 +545,10 @@ const main = async () => {
         const s = await fetch(`http://${C_IP}/api/sys/peers/order`, { method: 'POST', body: JSON.stringify(want), headers: { 'content-type': 'application/json' } });
         event('order', { was: order, set: want, status: s.status });
       } else event('order', { was: order });
-      const gw = { name: 'gledopto-c', suffix: 'bde4' };
-      const d2 = { name: 'devkit-2', suffix: '4a68' };
-      const d = { name: 'gledopto-d', suffix: 'ce48' };
+      const gw = { name: 'gledopto-c', suffix: 'bde4', mac: C_MAC, href: '#/' }; // its own tab is the root
+      const d2 = { name: 'devkit-2', suffix: '4a68', mac: D2_MAC };
+      const d = { name: 'gledopto-d', suffix: 'ce48', mac: D_MAC };
+      await resolveTabHrefs(C_IP, [gw, d2, d]);
       await scenarioA(page, d2);
       await scenarioA(page, d); // kept as a peer; its errors are counted apart by the peer field
       await scenarioB(page, d2);
@@ -528,8 +563,9 @@ const main = async () => {
       const { page, close } = await makePage(browser);
       await directSetup(page, url);
       if (mode === 'http-gateway') {
-        const d2 = { name: 'devkit-2', suffix: '4a68' };
-        const d = { name: 'gledopto-d', suffix: 'ce48' };
+        const d2 = { name: 'devkit-2', suffix: '4a68', mac: D2_MAC };
+        const d = { name: 'gledopto-d', suffix: 'ce48', mac: D_MAC };
+        await resolveTabHrefs(C_IP, [d2, d]); // the page is gledopto-c's: its peers' tabs
         await directA(page, d2);
         await directA(page, d);
         await directC(page, [d2, d], C_MS);
@@ -540,7 +576,10 @@ const main = async () => {
         const t0 = Date.now();
         await waitForValues(page, 30000);
         event('attempt', { kind: 'a', peer: 'devkit-2(self)', attempt: 1, ok: true, ms: Date.now() - t0 });
-        await directC(page, [{ name: 'gledopto-d', suffix: 'ce48' }, { name: 'gledopto-c', suffix: 'bde4' }], C_MS);
+        const d = { name: 'gledopto-d', suffix: 'ce48', mac: D_MAC };
+        const c = { name: 'gledopto-c', suffix: 'bde4', mac: C_MAC };
+        await resolveTabHrefs(D2_IP, [d, c]); // the page is devkit-2's: its peers' tabs
+        await directC(page, [d, c], C_MS);
       }
       await close();
     }
