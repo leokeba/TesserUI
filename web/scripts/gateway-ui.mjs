@@ -150,7 +150,11 @@ function startRelay() {
         if (m.status !== 'ok' || lateMs > REQUEST_TIMEOUT_MS) {
           event('reply', {
             id: m.id, op: r.op, path: r.path, status: m.status,
-            reason: m.body?.error ?? null, message: m.body?.message ?? null,
+            // The error body carries both: error (the status name) and reason (the
+            // specific one: low_memory, no_answer, unreachable, ...). Record the
+            // specific one; part 1's events kept the status name and its report's
+            // table had to be reconstructed from the raw frames.
+            reason: m.body?.reason ?? m.body?.error ?? null, message: m.body?.message ?? null,
             ms: lateMs, timedOutClientSide: lateMs > REQUEST_TIMEOUT_MS,
           });
         }
@@ -195,7 +199,11 @@ function attachWsLog(page) {
         if (m.status !== 'ok' || lateMs > REQUEST_TIMEOUT_MS) {
           event('reply', {
             id: m.id, op: r.op, path: r.path, status: m.status,
-            reason: m.body?.error ?? null, message: m.body?.message ?? null,
+            // The error body carries both: error (the status name) and reason (the
+            // specific one: low_memory, no_answer, unreachable, ...). Record the
+            // specific one; part 1's events kept the status name and its report's
+            // table had to be reconstructed from the raw frames.
+            reason: m.body?.reason ?? m.body?.error ?? null, message: m.body?.message ?? null,
             ms: lateMs, timedOutClientSide: lateMs > REQUEST_TIMEOUT_MS,
           });
         }
