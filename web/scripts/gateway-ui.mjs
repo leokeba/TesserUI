@@ -282,14 +282,12 @@ async function resolveTabHrefs(ip, peers) {
     event('tabmap', { host: ip, peer: p.name, mac: p.mac, mount: name ?? null, href: p.href ?? null });
   }
 }
-async function tabFor(page, peer) {
-  if (peer.href) {
-    const byHref = page.locator(`nav.tabs a[href="${peer.href}"]`).first();
-    if ((await byHref.count()) > 0) return byHref;
-    event('tab-miss', { peer: peer.name, href: peer.href }); // the tab is gone: try the text
-  }
-  return tabBy(page, peer.suffix);
-}
+// The peer's tab locator, as-is: when the tab is not rendered yet (the launcher adds a
+// peer's tab a moment after "Live" — the part-2 run's first direct attempt clicked a
+// not-yet-rendered tab and failed on a selector race, where part 1's text click waited
+// it out), the click's own wait covers it; counting first and falling through to the
+// text suffix would throw that wait away, and the suffix matches no tab any more.
+const tabFor = (page, peer) => (peer.href ? page.locator(`nav.tabs a[href="${peer.href}"]`).first() : tabBy(page, peer.suffix));
 // "The page shows values": live state and at least one non-empty readout.
 const waitForValues = (page, timeoutMs) =>
   page.waitForFunction(
