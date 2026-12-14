@@ -96,7 +96,7 @@ jobs:
           FILES: ${{ inputs.files }}
         run: |
           pnpm install --frozen-lockfile
-          owner=$(echo "${GITHUB_REPOSITORY%/*}" | tr A-Z a-z)
+          owner=$(echo "${GITHUB_REPOSITORY%/*}" | tr '[:upper:]' '[:lower:]')
           # Each file under its name, its path from the caller's checkout.
           files=()
           while IFS= read -r line; do
