@@ -493,6 +493,65 @@ async function scenarioC(page, tabs, ms) // switch between the gateway's tab and
   event('attempt', { kind: 'c-end', switches: i });
 }
 
+// Which side dropped the values after the reload: the bridge's serial re-open —
+// the line never came back (.state not Live/Polling, or the board sent no frame
+// after the reload) — or the page's re-subscribe (the line was up and the board
+// answered, yet the page's readouts stayed empty: the board refusing the new
+// subs with subscription_limit while the line's client still held the old
+// page's, or the peer's page schema (_ui) refused or slow so there was nothing
+// to render the polled values with). On 2026-12-08 both d attempts failed this
+// way — the after-run's serial.jsonl shows the _ui fetch refused busy/
+// unreachable right after the reload — and e's start-wait stopped the hour at
+// +34 min with all three boards healthy.
+async function droppedSide(page, t0) {
+  const state = (await page.locator('.state').first().textContent().catch(() => '?')).trim();
+  let boardFrames = 0; // board frames since t0: did the line come back at all?
+  let refusedSubs = 0; // busy/subscription_limit: the old page's subs still held
+  let refusedUi = 0;   // busy/timeout on a page schema (_ui): nothing to render
+  try {
+    for (const line of readFileSync(serialPath, 'utf8').split('\n')) {
+      if (!line) continue;
+      let f;
+      try { f = JSON.parse(line); } catch { continue; }
+      if (f.ts < t0 || f.dir !== 'board') continue;
+      boardFrames++;
+      if (f.text.includes('subscription_limit')) refusedSubs++;
+      else if ((f.text.includes('"busy"') || f.text.includes('"timeout"')) && f.text.includes('_ui')) refusedUi++;
+    }
+  } catch {}
+  const lineUp = /Live|Polling/.test(state) && boardFrames > 0;
+  return { droppedBy: lineUp ? 'page-resubscribe' : 'bridge-serial', state, boardFrames, refusedSubs, refusedUi };
+}
+
+// A re-connect through the bridge, as at the start: the remembered connections
+// are cleared so the launcher shows its ways again (a remembered connection
+// reconnects by itself — the path that just failed), the port button clicked
+// (the bridge re-opens the port), the page Live with its tabs. The board need
+// not reset — a CH340's port does not reset it on open — so the line's client
+// may still hold the old page's subs; the wait after this covers the page's own
+// sub-retry cycle (5, 10, 20, 40 s).
+async function reconnectViaBridge(page) {
+  // Workspace.svelte's NODES and ACTIVE: the launcher's remembered connections.
+  // Cleared so the launcher shows its ways again — a remembered connection
+  // reconnects by itself (the auto-reconnect path that just failed), a port
+  // button is a fresh connection through the bridge.
+  await page.evaluate(() => { localStorage.removeItem('tesserui:nodes'); localStorage.removeItem('tesserui:active'); });
+  await page.goto(`http://localhost:${BRIDGE_PORT}/`);
+  await page.waitForSelector('button.way.port', { timeout: 20000 });
+  // Give the old page's WebSocket close time to reach the bridge: /s/ answers
+  // 409 while the port is still listed (bridge.mjs), and a 409'd click leaves
+  // the page silent for the whole Live wait below.
+  await sleep(500);
+  const tty = readlinkSync(C_PATH);
+  const mine = page.locator('button.way.port', { hasText: `(${tty.split('/').pop()})` });
+  if ((await mine.count()) !== 1) throw new Error(`expected exactly one port button for ${tty}, found ${await mine.count()}`);
+  const t0 = Date.now();
+  await mine.click();
+  await page.waitForFunction(() => /Live/.test(document.querySelector('.state')?.textContent ?? ''), { timeout: 120000 });
+  await page.waitForSelector('nav.tabs a', { timeout: 60000 });
+  return Date.now() - t0;
+}
+
 async function scenarioD(page, peer) // reload the launcher while on a peer's tab
 {
   for (let i = 1; i <= N_D; i++) {
@@ -501,8 +560,12 @@ async function scenarioD(page, peer) // reload the launcher while on a peer's ta
     try { await waitForValues(page, 60000); } catch { event('attempt', { kind: 'd', attempt: i, ok: false, error: 'no values before the reload' }); continue; }
     const t0 = Date.now();
     await page.reload();
-    // The connection is remembered but a serial port reopens on a click (opening it
-    // resets the board): clicking the tab opens it again.
+    // The connection is remembered and reconnects by itself (Workspace.svelte
+    // restores it; the bridge re-opens the port on the new WebSocket), but the
+    // board does not reset — opening a CH340's port leaves it running — so the
+    // board's line client keeps the old page's subs and the page's new ones can
+    // be refused (subscription_limit): the racy recovery droppedSide and the
+    // re-connect below measure.
     await page.waitForSelector('.state', { timeout: 30000 });
     const t1 = Date.now();
     try {
@@ -510,7 +573,25 @@ async function scenarioD(page, peer) // reload the launcher while on a peer's ta
       await waitForValues(page, 120000);
       event('attempt', { kind: 'd', attempt: i, ok: true, reloadMs: t1 - t0, backToValuesMs: Date.now() - t1 });
     } catch (e) {
-      event('attempt', { kind: 'd', attempt: i, ok: false, reloadMs: t1 - t0, error: String(e).slice(0, 200) });
+      // One flaky reload must not end the hour: say which side dropped the values,
+      // re-connect through the bridge, and wait for them again.
+      const side = await droppedSide(page, t0);
+      event('attempt', { kind: 'd', attempt: i, ok: false, reloadMs: t1 - t0, error: String(e).slice(0, 200), ...side });
+      try {
+        const reconnectMs = await reconnectViaBridge(page);
+        const t2 = Date.now();
+        await (await tabFor(page, peer)).click();
+        await waitForValues(page, 120000);
+        event('attempt', { kind: 'd-retry', attempt: i, ok: true, ...side, reconnectMs, backToValuesMs: Date.now() - t2 });
+      } catch (e2) {
+        event('attempt', { kind: 'd-retry', attempt: i, ok: false, error: String(e2).slice(0, 200), ...(await droppedSide(page, t0)) });
+        // Leave the page usable for the next attempt and for e: re-connect once
+        // more, best-effort. A gateway that is truly sick refuses again — but a
+        // fresh connection at least measures it fairly, where the broken page
+        // would fail every later attempt's before-the-reload wait (the
+        // 2026-12-08 cascade: one failed reload stopped the hour).
+        try { await reconnectViaBridge(page); } catch {}
+      }
     }
   }
 }
