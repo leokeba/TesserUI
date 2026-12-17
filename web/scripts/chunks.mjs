@@ -137,7 +137,71 @@ function linkCore(code, dir, entry) {
   );
 }
 
-function linkChunk(code, core) {
+// Source map VLQ: base64 digits, five bits a digit, the high bit "another
+// digit of this value follows", the value's lowest bit its sign.
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const vlq = (value) => {
+  let v = value < 0 ? (-value << 1) | 1 : value << 1;
+  let out = '';
+  do {
+    let digit = v & 31;
+    v >>>= 5;
+    if (v) digit |= 32;
+    out += B64[digit];
+  } while (v);
+  return out;
+};
+function unvlq(s, at = 0) {
+  let v = 0;
+  let shift = 0;
+  let digit;
+  do {
+    digit = B64.indexOf(s[at++]);
+    v += (digit & 31) << shift;
+    shift += 5;
+  } while (digit & 32);
+  return [v & 1 ? -(v >> 1) : v >> 1, at];
+}
+
+// The chunk's map was made before the splice: a segment's generated column
+// at/after an edit's start moves by that edit's change in length, floored at
+// 0 for the segments that pointed into the replaced text. The replacements
+// hold no newline, so no generated line moves.
+function shiftColumns(map, code, edits) {
+  const m = JSON.parse(map.source);
+  const rows = m.mappings.split(';').map((row) =>
+    row.split(',').map((seg) => {
+      const fields = [];
+      for (let at = 0; at < seg.length; ) {
+        const [value, next] = unvlq(seg, at);
+        fields.push(value);
+        at = next;
+      }
+      return fields;
+    }),
+  );
+  const placed = edits.map(([start, end, text]) => [
+    code.slice(0, start).split('\n').length - 1,
+    start,
+    text.length - (end - start),
+  ]);
+  rows.forEach((fields, line) => {
+    let orig = 0; // the segment's column in the code the map was made for
+    let next = 0; // the previous segment's column in the spliced code
+    for (const f of fields) {
+      if (!f.length) continue;
+      orig += f[0];
+      const shift = placed.reduce((sum, [l, start, delta]) => sum + (l === line && orig >= start ? delta : 0), 0);
+      const at = Math.max(orig + shift, 0);
+      f[0] = at - next;
+      next = at;
+    }
+  });
+  m.mappings = rows.map((row) => row.map((f) => f.map(vlq).join('')).join(',')).join(';');
+  map.source = JSON.stringify(m);
+}
+
+function linkChunk(code, core, map) {
   const ast = parseAst(code);
   const edits = [];
   for (const n of ast.body) {
@@ -148,6 +212,7 @@ function linkChunk(code, core) {
     });
     edits.push([n.start, n.end, names.length ? `const{${names.join(',')}}=self.${GLOBAL};` : '']);
   }
+  if (map && edits.length) shiftColumns(map, code, edits);
   return splice(code, edits);
 }
 
@@ -189,7 +254,10 @@ export function classicEntry({ entry = 'ui.js', core = 'core' } = {}) {
       for (const [file, out] of Object.entries(bundle)) {
         if (out.type !== 'chunk' || file === entry) continue;
         if (!file.startsWith(dir)) throw new Error(`chunks: ${file} outside ${dir}`);
-        out.code = linkChunk(out.code, coreName);
+        // The chunk's map was made before the splice below: shiftColumns
+        // moves it with the code, or size reports attribute its modules by
+        // the wrong columns (2026-12-17, the widgets chunk's head).
+        out.code = linkChunk(out.code, coreName, bundle[`${file}.map`]);
       }
     },
   };
