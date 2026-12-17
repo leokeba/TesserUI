@@ -104,6 +104,26 @@ async function shot(page, name) {
 
 const settle = (page, ms = 1800) => page.waitForTimeout(ms);
 
+// Every /sys section: the index links to each sub-entry. Shared by both
+// widths (the source checklist()'s first block).
+async function sysWalk(page, run, pre) {
+  await page.goto(URL + '#/sys', { waitUntil: 'load' });
+  await settle(page);
+  const sections = await page.$$eval('a[href^="#/sys/"]', as =>
+    [...new Set(as.map(a => a.getAttribute('href')))].filter(h => h && h !== '#/sys/'));
+  run.steps.push({ step: 'sys-index', sections });
+  check(sections.length > 0, `${run.tag}: the /sys index links to no sections`);
+  for (const [i, href] of sections.entries()) {
+    await page.goto(URL + href, { waitUntil: 'load' });
+    await settle(page, 1200);
+    const h = await page.evaluate(() => document.querySelector('h1, h2, .page-title')?.innerText || document.body.innerText.split('\n')[0]);
+    const text = await page.evaluate(() => document.body.innerText);
+    run.steps.push({ step: 'sys-section', href, title: h?.slice(0, 60), textLen: text.length, errors: errCount(run) });
+    check(text.length > 0, `${run.tag}: /sys section ${href} rendered no text`);
+    await shot(page, `${pre}-sys-${String(i + 1).padStart(2, '0')}-${href.split('/').pop()}`);
+  }
+}
+
 // CASE desktop-load: open the board's page at desktop width (1440x900), wait
 // for the app's nav, and measure the load — navigation timing, bytes per
 // chunk from resource timing, console errors — into results.desktop.
@@ -122,6 +142,41 @@ async function desktopPass(browser) {
   run.requests = await resources(page);
   run.steps.push({ step: 'load', appReadyMs: run.appReadyMs, totalMs: Date.now() - t0 });
   await shot(page, 'desktop-01-overview');
+
+  await collectToasts(page, run);
+  await mergeRequests(page, run); // the files/editor chunks load late
+  run.consoleErrors = run.console.filter(m => ['error', 'pageerror', 'requestfailed'].includes(m.type));
+  run.chunkBytes = run.requests.filter(r => r.name.endsWith('.js')).map(r => ({ name: r.name, wire: r.transferSize, gzip: r.encodedBodySize, raw: r.decodedBodySize, ms: r.duration }));
+
+  // CASE pages-sys: every top-level page from the side menu, then every
+  // /sys section from the index, recording what each one renders.
+  // Top-level pages from the side menu.
+  const menuLinks = await page.$$eval('nav.side a', as =>
+    as.map(a => ({ text: (a.innerText || '').trim(), href: a.getAttribute('href') })).filter(x => x.href));
+  run.steps.push({ step: 'menu', links: menuLinks });
+  check(menuLinks.length > 0, `${run.tag}: the side menu lists no pages`);
+  for (const [i, l] of menuLinks.entries()) {
+    await page.click(`a[href="${l.href}"]`);
+    await settle(page);
+    const text = await page.evaluate(() => document.body.innerText);
+    run.steps.push({ step: 'page', label: l.text, href: l.href, textLen: text.length, errors: errCount(run) });
+    check(text.length > 0, `${run.tag}: page ${l.href} rendered no text`);
+    await shot(page, `desktop-${String(i + 2).padStart(2, '0')}-${(l.href.replace(/[#/]/g, '') || 'root')}`);
+  }
+
+  // The "Sections of System" dropdown.
+  await page.goto(URL + '#/sys', { waitUntil: 'load' });
+  await settle(page);
+  const secBtn = page.locator('button[aria-label="Sections of System"]');
+  if (await secBtn.count()) {
+    await secBtn.click();
+    await settle(page, 600);
+    await shot(page, 'desktop-sys-dropdown');
+    await page.keyboard.press('Escape');
+    await settle(page, 300);
+  }
+
+  await sysWalk(page, run, 'desktop');
 
   await collectToasts(page, run);
   await mergeRequests(page, run); // the files/editor chunks load late
