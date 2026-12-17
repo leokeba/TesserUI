@@ -206,6 +206,51 @@ async function settingFilesEditor(page, run, pre) {
   }
 }
 
+// A peer's tab through the gateway and the refused upload's toast: the
+// source checklist()'s last block, shared by both widths.
+async function peersToast(page, run, pre) {
+  // Toasts: an oversized upload is refused by the device before it is sent
+  // (maxSize = the partition total, 393216 B), and the files browser toasts
+  // the failure. Nothing is written. The 413 in the console is that refusal.
+  await page.goto(URL + '#/sys/files', { waitUntil: 'load' });
+  await settle(page, 1500);
+  const upInput = page.locator('input[type="file"]').first();
+  if (await upInput.count()) {
+    await upInput.setInputFiles({ name: 'too-big.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(400_000, 7) });
+    await page.waitForSelector('ol.toasts li.toast', { timeout: 30000 }).catch(() => {});
+    await settle(page, 1500);
+    await collectToasts(page, run);
+    if (!run.toasts.some(t => t.kind === 'error')) {
+      // One slow run refused the upload in over 15 s; give it a second chance.
+      await page.waitForSelector('ol.toasts li.toast', { timeout: 15000 }).catch(() => {});
+      await settle(page, 1000);
+      await collectToasts(page, run);
+    }
+    await shot(page, `${pre}-toast-upload-refused`);
+    run.steps.push({ step: 'toast-oversized-upload', toasts: run.toasts });
+    check(run.toasts.some(t => t.kind === 'error'), `${run.tag}: no error toast for an upload the device refuses`);
+  } else {
+    check(false, `${run.tag}: no file input on the files page`);
+  }
+
+  // A peer's tab through the gateway: the node tabs in the header. At 390px
+  // the tabs may live in the drawer, so fall back to the route itself.
+  const peerTabs = await page.$$eval('nav[aria-label="Nodes"] a', as =>
+    as.map(a => ({ text: (a.innerText || '').trim(), href: a.getAttribute('href') })));
+  run.steps.push({ step: 'peer-tabs', tabs: peerTabs });
+  for (const [i, t] of peerTabs.entries()) {
+    if (!t.href || !t.href.includes('/peers/')) continue;
+    const tab = page.locator(`nav[aria-label="Nodes"] a[href="${t.href}"]`);
+    if (await tab.isVisible().catch(() => false)) await tab.click();
+    else await page.goto(URL + t.href, { waitUntil: 'load' });
+    await settle(page, 3500); // the gateway relays the peer's schema and values
+    const text = await page.evaluate(() => document.body.innerText);
+    run.steps.push({ step: 'peer', tab: t.text, href: t.href, textLen: text.length, excerpt: text.slice(0, 300), errors: errCount(run) });
+    await shot(page, `${pre}-peer-${i}-${t.href.split('/').pop()}`);
+    check(/On|Brightness|LED/i.test(text), `${run.tag}: peer tab ${t.text} showed no device controls`);
+  }
+}
+
 // CASE desktop-load: open the board's page at desktop width (1440x900), wait
 // for the app's nav, and measure the load — navigation timing, bytes per
 // chunk from resource timing, console errors — into results.desktop.
@@ -260,6 +305,7 @@ async function desktopPass(browser) {
 
   await sysWalk(page, run, 'desktop');
   await settingFilesEditor(page, run, 'desktop');
+  await peersToast(page, run, 'desktop');
 
   await collectToasts(page, run);
   await mergeRequests(page, run); // the files/editor chunks load late
