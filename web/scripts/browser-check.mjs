@@ -124,6 +124,88 @@ async function sysWalk(page, run, pre) {
   }
 }
 
+// A setting changed and reverted, the files browser, and both editor routes:
+// the source checklist()'s middle block, shared by both widths.
+async function settingFilesEditor(page, run, pre) {
+  // A setting changed and reverted: the LED page's On switch (the header's
+  // "Nodes as tabs" is also a checkbox, hence main's first).
+  await page.goto(URL + '#/led', { waitUntil: 'load' });
+  await settle(page);
+  const ledState = async () => (await page.request.get(URL + 'api/led')).json();
+  const before = await ledState();
+  const sw = page.locator('main input[type="checkbox"]').first();
+  await sw.click();
+  await settle(page, 1500);
+  const mid = await ledState();
+  await shot(page, `${pre}-led-mid`);
+  await sw.click(); // revert
+  await settle(page, 1500);
+  const after = await ledState();
+  const reverted = JSON.stringify(before) === JSON.stringify(after);
+  run.steps.push({ step: 'setting', before, mid, after, reverted });
+  check(reverted, `${run.tag}: LED setting did not revert`);
+  check(JSON.stringify(before) !== JSON.stringify(mid), `${run.tag}: LED setting change had no effect on the device`);
+
+  // Files browser: the /sys/files section draws the files widget.
+  await page.goto(URL + '#/sys/files', { waitUntil: 'load' });
+  await settle(page, 2000);
+  const filesText = await page.evaluate(() => document.body.innerText);
+  run.steps.push({ step: 'files', textLen: filesText.length, excerpt: filesText.slice(0, 400) });
+  await shot(page, `${pre}-files`);
+  check(/backups|soak|gwtest/.test(filesText), `${run.tag}: files browser did not list the filesystem entries`);
+
+  // Editor via the files browser: a text file opens in the editor
+  // (Files.svelte open(): isText -> go). /backups/before-restore.json is text.
+  const folder = page.locator('.files .main .list a.name', { hasText: 'backups' }).first();
+  if (await folder.count()) {
+    await folder.click();
+    await settle(page, 1500);
+    const file = page.locator('.files .main .list button.name', { hasText: 'before-restore.json' }).first();
+    if (await file.count()) {
+      await file.click();
+      await settle(page, 2500); // the editor chunk loads, then the file's bytes
+      const ed = await page.evaluate(() => {
+        const ta = document.querySelector('.editor textarea, textarea');
+        return { hasEditor: !!document.querySelector('.editor') || !!ta, value: (ta?.value || '').slice(0, 120) };
+      });
+      run.steps.push({ step: 'editor-files-route', opened: ed.hasEditor && /@version/i.test(ed.value), textLen: ed.value.length, excerpt: ed.value });
+      await shot(page, `${pre}-editor-files`);
+      check(ed.hasEditor, `${run.tag}: text file in the files browser did not open the editor`);
+      check(/@version/i.test(ed.value), `${run.tag}: editor opened but its text is not the file content`);
+      const close = page.locator('.editor button[aria-label="Close"], .editor button[title="Close"]').first();
+      if (await close.count()) { await close.click(); await settle(page, 800); }
+      else { await page.goBack(); await settle(page, 800); }
+    } else {
+      run.steps.push({ step: 'editor-files-route', opened: false });
+      check(false, `${run.tag}: before-restore.json not listed in /backups`);
+    }
+  } else {
+    run.steps.push({ step: 'editor-files-route', opened: false });
+    check(false, `${run.tag}: backups folder not listed in the files browser`);
+  }
+
+  // Editor via the backup's Settings file node (JSON, readable+writable).
+  await page.goto(URL + '#/sys/backup', { waitUntil: 'load' });
+  await settle(page);
+  const editBtn = page.locator('button', { hasText: 'Edit' }).first();
+  if (await editBtn.count()) {
+    await editBtn.click();
+    await settle(page, 2000);
+    const ed = await page.evaluate(() => {
+      const ta = document.querySelector('.editor textarea, textarea');
+      return { hasEditor: !!document.querySelector('.editor') || !!ta, value: (ta?.value || '').slice(0, 120) };
+    });
+    run.steps.push({ step: 'editor-backup', opened: ed.hasEditor && /@version/i.test(ed.value), textLen: ed.value.length });
+    await shot(page, `${pre}-editor-backup`);
+    check(ed.hasEditor, `${run.tag}: backup page Edit did not open the editor`);
+    const close = page.locator('.editor button[aria-label="Close"], .editor button[title="Close"]').first();
+    if (await close.count()) { await close.click(); await settle(page, 800); }
+  } else {
+    run.steps.push({ step: 'editor-backup', opened: false });
+    check(false, `${run.tag}: no Edit button on the backup page (editor not reachable there)`);
+  }
+}
+
 // CASE desktop-load: open the board's page at desktop width (1440x900), wait
 // for the app's nav, and measure the load — navigation timing, bytes per
 // chunk from resource timing, console errors — into results.desktop.
@@ -177,6 +259,7 @@ async function desktopPass(browser) {
   }
 
   await sysWalk(page, run, 'desktop');
+  await settingFilesEditor(page, run, 'desktop');
 
   await collectToasts(page, run);
   await mergeRequests(page, run); // the files/editor chunks load late
