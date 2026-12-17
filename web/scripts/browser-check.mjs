@@ -319,6 +319,70 @@ async function desktopPass(browser) {
   await ctx.close();
 }
 
+// CASE mobile: the same pass at 390x844 — the burger drawer, the
+// top-level pages at this width, then the shared checklist.
+async function mobilePass(browser) {
+  const { ctx, page, run } = await newRun(browser, 390, 844, 'mobile');
+  results.mobile = run; // partial results survive a crash mid-pass
+  const t0 = Date.now();
+  const resp = await page.goto(URL, { waitUntil: 'load', timeout: 30000 });
+  run.httpStatus = resp?.status();
+  check(run.httpStatus === 200, `${run.tag}: page loaded with HTTP ${run.httpStatus}`);
+  await page.waitForSelector('nav', { timeout: 15000 });
+  run.appReadyMs = Date.now() - t0;
+  await settle(page, 2500);
+  run.navigation = await navTiming(page);
+  check(run.navigation && run.navigation.loadEventEnd > 0, `${run.tag}: no navigation timing entry`);
+  run.requests = await resources(page);
+  run.steps.push({ step: 'load', appReadyMs: run.appReadyMs, totalMs: Date.now() - t0 });
+  await shot(page, 'mobile-01-overview');
+
+  // The burger menu at this width. The side nav only exists while the drawer
+  // is open, so read its links here; the scrim click is flaky in headless (the
+  // panel covers it at 390px), so a reload closes the drawer instead.
+  let menuLinks = [];
+  const burger = page.locator('button[aria-label="Menu"]').first();
+  if (await burger.count()) {
+    await burger.click();
+    await settle(page, 800);
+    const drawerOpen = await page.locator('div.scrim.drawer, .drawer').count();
+    run.steps.push({ step: 'menu-drawer', drawerOpen: drawerOpen > 0 });
+    check(drawerOpen > 0, 'Mobile: the burger opened no drawer');
+    menuLinks = await page.$$eval('nav.side a', as =>
+      as.map(a => ({ text: (a.innerText || '').trim(), href: a.getAttribute('href') })).filter(x => x.href));
+    await shot(page, 'mobile-02-menu');
+    await page.reload({ waitUntil: 'load' }); // a hash goto would keep the drawer open
+    await settle(page, 1500);
+  } else {
+    check(false, 'Mobile: no burger menu button');
+  }
+  run.steps.push({ step: 'menu', links: menuLinks });
+
+  // The top-level pages at this width (the routes are what the layout has to
+  // survive; the drawer itself was checked above).
+  for (const [i, l] of menuLinks.entries()) {
+    await page.goto(URL + l.href, { waitUntil: 'load' });
+    await settle(page, 1200);
+    const text = await page.evaluate(() => document.body.innerText);
+    run.steps.push({ step: 'page', label: l.text, href: l.href, textLen: text.length, errors: errCount(run) });
+    check(text.length > 0, `${run.tag}: page ${l.href} rendered no text`);
+    await shot(page, `mobile-1${i}-${(l.href.replace(/[#/]/g, '') || 'root')}`);
+  }
+
+  await sysWalk(page, run, 'mobile');
+  await settingFilesEditor(page, run, 'mobile');
+  await peersToast(page, run, 'mobile');
+
+  await collectToasts(page, run);
+  await mergeRequests(page, run);
+  run.consoleErrors = run.console.filter(m => ['error', 'pageerror', 'requestfailed'].includes(m.type));
+  run.chunkBytes = run.requests.filter(r => r.name.endsWith('.js')).map(r => ({ name: r.name, wire: r.transferSize, gzip: r.encodedBodySize, raw: r.decodedBodySize, ms: r.duration }));
+  const uijs = run.chunkBytes.find(c => c.name.endsWith('/ui.js'));
+  check(uijs && uijs.gzip > 0 && uijs.wire > 0, `${run.tag}: ui.js not measured on the wire`);
+  for (const e of run.consoleErrors) check(expectedError(e), `${run.tag}: unexpected console ${e.type}: ${e.text}`);
+  await ctx.close();
+}
+
 const writeResults = () => writeFileSync(`${OUT}/browser-check-results.json`, JSON.stringify(results, null, 2));
 
 const browser = await chromium.launch({ headless: true });
@@ -326,6 +390,12 @@ try {
   await desktopPass(browser);
 } catch (e) {
   note(`desktop pass crashed: ${String(e).slice(0, 300)}`);
+}
+writeResults(); // partial results survive a crash in the mobile pass
+try {
+  await mobilePass(browser);
+} catch (e) {
+  note(`mobile pass crashed: ${String(e).slice(0, 300)}`);
 }
 results.finished = new Date().toISOString();
 writeResults();
