@@ -460,10 +460,23 @@ export class Session extends Schemas {
   }
 
   // A node's views (DESIGN.md §8), at its /_ui; a remote node's are read
-  // through the gateway and moved below it.
+  // through the gateway and moved below it. A read the node or the gateway
+  // refuses for now — busy, or a timeout on the path to it — is asked again
+  // with backoff, so a hiccup leaves the view missing for seconds, not the
+  // whole visit (2026-12-08: a refused /_ui, no second frame in 30 s, the
+  // tab empty until the script's reload).
   async loadViews(node: string) {
-    const r = this.pageSchema(node)?.children?._ui ? await this.client.request({ op: 'get', path: joinPath(node, '_ui') }) : null;
-    this.views[node] = r?.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages) ? relocate(r.body.pages as unknown as ViewPage[], node) : [];
+    this.views[node] = [];
+    if (!this.pageSchema(node)?.children?._ui) return;
+    for (let attempt = 0; ; attempt++) {
+      const r = await this.client.request({ op: 'get', path: joinPath(node, '_ui') });
+      if (r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages)) {
+        this.views[node] = relocate(r.body.pages as unknown as ViewPage[], node);
+        return;
+      }
+      if (attempt === 4 || (r.status !== 'busy' && r.status !== 'timeout')) return;
+      await new Promise((done) => setTimeout(done, 500 * 2 ** attempt));
+    }
   }
 
   // A node's label: its own, else its name (DESIGN.md §6.5).

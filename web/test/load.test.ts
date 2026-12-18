@@ -272,3 +272,48 @@ describe('session: closed (DESIGN §9.2)', () => {
     expect(sockets.length).toBe(n);
   });
 });
+
+describe('a view a transient refusal left missing (DESIGN §8)', () => {
+  // The launcher reads a node's page view once per visit: `get {node}/_ui`,
+  // a plain value read (session.svelte.ts loadViews). When the read is
+  // transiently refused — busy/unreachable while the gateway's peer path
+  // hiccups — the view renders nothing for the whole visit even though value
+  // polls succeed: nothing re-fetches it. The 2026-12-08 after-run's
+  // serial.jsonl is the capture: `get /peers/tesserkit-4a68/_ui` refused
+  // busy/unreachable (ts 1796755382641), no second `_ui` frame in the
+  // following 30 s, the tab empty until the script's reload ended the run.
+  // The fix re-reads on a transient refusal (busy, timeout, unreachable)
+  // with backoff, so the view renders once the node answers again.
+  it('re-reads /_ui after a transient refusal (DESIGN §8)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://gw/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const root: Schema = { type: 'object', children: { _ui: { type: 'custom', ui: { hidden: true } } } };
+    const client = new FakeClient();
+    const pages = [{ id: 'overview', items: [{ node: '/' }] }];
+    let reads = 0;
+    client.answer = (r: Request) => {
+      if (r.view === 'info') return { status: 'ok', body: { protocol: 2, hash: 'x', id: 'gw' } };
+      if (r.view === 'schema' && r.path === '/') return { status: 'ok', body: root };
+      if (r.op === 'get' && r.path === '/_ui') {
+        reads++;
+        // The peer path hiccups: the first read is refused busy.
+        return reads === 1
+          ? { status: 'busy', body: { error: 'busy', reason: 'unreachable', path: '/_ui', message: "couldn't reach the node" } }
+          : { status: 'ok', body: { pages } };
+      }
+      return { status: 'ok', body: null };
+    };
+    const s = new Session({ api: 'http://gw/api', ws: '/ws', transport: 'ws' });
+    (s as unknown as { use(c: FakeClient): void }).use(client);
+    client.state('open');
+    // The load chain runs to the refused read; every other reply is immediate.
+    await vi.advanceTimersByTimeAsync(0);
+    // The first read was refused: the view is missing, the retry pending.
+    expect([reads, s.views['/']]).toEqual([1, []]);
+    await vi.advanceTimersByTimeAsync(500);
+    // The re-read landed: the view renders once the node answers again.
+    expect([reads, s.views['/']]).toEqual([2, pages]);
+    s.close();
+  });
+});
