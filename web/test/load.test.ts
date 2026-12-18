@@ -317,3 +317,39 @@ describe('a view a transient refusal left missing (DESIGN §8)', () => {
     s.close();
   });
 });
+
+describe('a schema a transient refusal left missing (DESIGN §7.2)', () => {
+  // The schema path gives up the same way as the view's: a read the node
+  // refuses for now (busy/unreachable while the gateway's peer path
+  // hiccups) is marked failed and returns false — only subscriptions
+  // retry (subs.ts). ask() asks a get again on a transient refusal with
+  // backoff, so the schema arrives once the node answers again.
+  it('re-reads a schema the node refused for now (DESIGN §7.2)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://gw/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const client = new FakeClient();
+    let reads = 0;
+    client.answer = (r: Request) => {
+      if (r.view === 'schema' && r.path === '/a') {
+        reads++;
+        // The gateway's path to the node hiccups: the first read is refused.
+        return reads === 1
+          ? { status: 'busy', body: { error: 'busy', reason: 'unreachable', path: '/a', message: "couldn't reach the node" } }
+          : { status: 'ok', body: { type: 'object', children: { lamp: { type: 'boolean' } } } };
+      }
+      return { status: 'ok', body: null };
+    };
+    const s = new Session({ api: 'http://gw/api', ws: '/ws', transport: 'ws' });
+    (s as unknown as { client: FakeClient }).client = client;
+    const p = s.fetchSchema('/a', 1);
+    await vi.advanceTimersByTimeAsync(0);
+    // The first read was refused: no schema yet, the retry pending.
+    expect([reads, s.schemaAt('/a')]).toEqual([1, undefined]);
+    await vi.advanceTimersByTimeAsync(200);
+    // The re-read landed: the schema is there, and the page below it draws.
+    expect(await p).toBe(true);
+    expect([reads, s.schemaAt('/a')?.children?.lamp?.type]).toEqual([2, 'boolean']);
+    s.close();
+  });
+});

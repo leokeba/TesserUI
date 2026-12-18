@@ -138,7 +138,16 @@ export abstract class Schemas {
       const reply = await this.client.request(r);
       const memory = !split && lowMemory(reply);
       const pendingLimit = reply.status === 'busy' && reason(reply) === 'pending_limit';
-      if (!(pendingLimit || memory) || attempt === 4) return reply;
+      // A read the node or the gateway refuses for now — busy (the path
+      // hiccuping: unreachable, its queue or pending limit full) or a
+      // timeout — is asked again with backoff, so a hiccup doesn't leave
+      // the schema, and the page below it, missing for the visit
+      // (2026-12-08: a refused schema read). Writes are not asked again:
+      // a timed-out set may have landed (apply.ts). A `low_memory` busy
+      // while splitting is not either: the caller asks for less instead
+      // (read()'s depth-1 path).
+      const transient = r.op === 'get' && (reply.status === 'busy' || reply.status === 'timeout') && !(split && lowMemory(reply));
+      if (!(pendingLimit || memory || transient) || attempt === 4) return reply;
       await new Promise((done) => setTimeout(done, memory ? 500 * 2 ** attempt : 200 * (attempt + 1)));
     }
   }
