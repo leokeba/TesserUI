@@ -246,6 +246,19 @@ describe('store: actions the gateway could not confirm', () => {
     expect(store.errors).toEqual({});
     expect(client.sent.map((s) => `${s.op} ${s.path}`)).toEqual(['set /sys/restart']);
   });
+  // unreachable means the call never left the gateway: Leo's decision keeps
+  // it a plain error, as today (mirrors the write suite's unreachable case).
+  it('leaves unreachable alone: the error as today', async () => {
+    const { client, store } = setup();
+    client.answer = (r) =>
+      r.op === 'set'
+        ? { status: 'busy', body: { error: 'busy', reason: 'unreachable', path: '/sys/restart', message: "couldn't reach the remote node" } }
+        : { status: 'ok', body: null };
+    await store.call('/sys/restart', null);
+    expect(store.toasts.list).toMatchObject([{ kind: 'error', text: "couldn't reach the remote node", path: '/sys/restart' }]);
+    expect(store.errors).toEqual({});
+    expect(client.sent.map((s) => `${s.op} ${s.path}`)).toEqual(['set /sys/restart']);
+  });
 });
 
 describe('store: events and charts', () => {
