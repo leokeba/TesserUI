@@ -1,0 +1,229 @@
+{
+ "totalBytes": 37926,
+ "overhead": {
+  "imports": 392,
+  "export": 95,
+  "eol": 1,
+  "comment": 44
+ },
+ "modules": [
+  {
+   "source": "src/widgets/Chart.svelte",
+   "src": 0,
+   "start": 392,
+   "end": 2569,
+   "bytes": 2177,
+   "gz": 1120,
+   "cssStored": 246,
+   "cssDecoded": 246,
+   "cssHashes": [
+    "s3l41"
+   ]
+  },
+  {
+   "source": "src/widgets/JsonView.svelte",
+   "src": 1,
+   "start": 2569,
+   "end": 4232,
+   "bytes": 1663,
+   "gz": 878,
+   "cssStored": 302,
+   "cssDecoded": 302,
+   "cssHashes": [
+    "s1kzf"
+   ]
+  },
+  {
+   "source": "src/widgets/script.ts",
+   "src": 2,
+   "start": 4232,
+   "end": 4842,
+   "bytes": 610,
+   "gz": 391,
+   "cssStored": 0,
+   "cssDecoded": 0,
+   "cssHashes": []
+  },
+  {
+   "source": "src/widgets/Element.svelte",
+   "src": 3,
+   "start": 4842,
+   "end": 7807,
+   "bytes": 2969,
+   "gz": 1438,
+   "cssStored": 103,
+   "cssDecoded": 103,
+   "cssHashes": [
+    "snu9i"
+   ]
+  },
+  {
+   "source": "src/client/files.ts",
+   "src": 4,
+   "start": 7807,
+   "end": 9694,
+   "bytes": 1887,
+   "gz": 952,
+   "cssStored": 0,
+   "cssDecoded": 0,
+   "cssHashes": []
+  },
+  {
+   "source": "src/widgets/transfer.ts",
+   "src": 5,
+   "start": 9694,
+   "end": 10762,
+   "bytes": 1068,
+   "gz": 618,
+   "cssStored": 0,
+   "cssDecoded": 0,
+   "cssHashes": []
+  },
+  {
+   "source": "src/widgets/File.svelte",
+   "src": 6,
+   "start": 10762,
+   "end": 16115,
+   "bytes": 5357,
+   "gz": 2137,
+   "cssStored": 980,
+   "cssDecoded": 980,
+   "cssHashes": [
+    "s1m55"
+   ]
+  },
+  {
+   "source": "src/widgets/Gauge.svelte",
+   "src": 7,
+   "start": 16115,
+   "end": 17523,
+   "bytes": 1408,
+   "gz": 751,
+   "cssStored": 337,
+   "cssDecoded": 337,
+   "cssHashes": [
+    "s18cy"
+   ]
+  },
+  {
+   "source": "src/widgets/Knob.svelte",
+   "src": 8,
+   "start": 17523,
+   "end": 20122,
+   "bytes": 2599,
+   "gz": 1332,
+   "cssStored": 513,
+   "cssDecoded": 513,
+   "cssHashes": [
+    "s5vsw"
+   ]
+  },
+  {
+   "source": "src/widgets/Log.svelte",
+   "src": 9,
+   "start": 20122,
+   "end": 21647,
+   "bytes": 1525,
+   "gz": 880,
+   "cssStored": 448,
+   "cssDecoded": 448,
+   "cssHashes": [
+    "s3vr8"
+   ]
+  },
+  {
+   "source": "src/widgets/Table.svelte",
+   "src": 10,
+   "start": 21647,
+   "end": 35398,
+   "bytes": 13770,
+   "gz": 5017,
+   "cssStored": 1923,
+   "cssDecoded": 1923,
+   "cssHashes": [
+    "s1kbp"
+   ]
+  },
+  {
+   "source": "src/model/tz.ts",
+   "src": 11,
+   "start": 35398,
+   "end": 36726,
+   "bytes": 1328,
+   "gz": 718,
+   "cssStored": 0,
+   "cssDecoded": 0,
+   "cssHashes": []
+  },
+  {
+   "source": "src/widgets/Timezone.svelte",
+   "src": 12,
+   "start": 36726,
+   "end": 37759,
+   "bytes": 1033,
+   "gz": 613,
+   "cssStored": 39,
+   "cssDecoded": 39,
+   "cssHashes": [
+    "s1jaf"
+   ]
+  }
+ ],
+ "cssBlocks": [
+  {
+   "hash": "s3l41",
+   "module": "src/widgets/Chart.svelte",
+   "stored": 246,
+   "decoded": 246
+  },
+  {
+   "hash": "s1kzf",
+   "module": "src/widgets/JsonView.svelte",
+   "stored": 302,
+   "decoded": 302
+  },
+  {
+   "hash": "snu9i",
+   "module": "src/widgets/Element.svelte",
+   "stored": 103,
+   "decoded": 103
+  },
+  {
+   "hash": "s1m55",
+   "module": "src/widgets/File.svelte",
+   "stored": 980,
+   "decoded": 980
+  },
+  {
+   "hash": "s18cy",
+   "module": "src/widgets/Gauge.svelte",
+   "stored": 337,
+   "decoded": 337
+  },
+  {
+   "hash": "s5vsw",
+   "module": "src/widgets/Knob.svelte",
+   "stored": 513,
+   "decoded": 513
+  },
+  {
+   "hash": "s3vr8",
+   "module": "src/widgets/Log.svelte",
+   "stored": 448,
+   "decoded": 448
+  },
+  {
+   "hash": "s1kbp",
+   "module": "src/widgets/Table.svelte",
+   "stored": 1923,
+   "decoded": 1923
+  },
+  {
+   "hash": "s1jaf",
+   "module": "src/widgets/Timezone.svelte",
+   "stored": 39,
+   "decoded": 39
+  }
+ ],
+ "bundle": "widgets-BchwZyTb.js"
+}
