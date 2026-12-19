@@ -259,6 +259,19 @@ describe('store: actions the gateway could not confirm', () => {
     expect(store.errors).toEqual({});
     expect(client.sent.map((s) => `${s.op} ${s.path}`)).toEqual(['set /sys/restart']);
   });
+  // send_failed means the link never delivered the call: a plain error, as
+  // today (mirrors the write suite's send_failed case).
+  it('leaves send_failed alone: the error as today', async () => {
+    const { client, store } = setup();
+    client.answer = (r) =>
+      r.op === 'set'
+        ? { status: 'timeout', body: { error: 'timeout', reason: 'send_failed', path: '/sys/restart', message: "the link couldn't deliver" } }
+        : { status: 'ok', body: null };
+    await store.call('/sys/restart', null);
+    expect(store.toasts.list).toMatchObject([{ kind: 'error', text: "the link couldn't deliver", path: '/sys/restart' }]);
+    expect(store.errors).toEqual({});
+    expect(client.sent.map((s) => `${s.op} ${s.path}`)).toEqual(['set /sys/restart']);
+  });
 });
 
 describe('store: events and charts', () => {
