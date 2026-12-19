@@ -235,6 +235,17 @@ describe('store: actions the gateway could not confirm', () => {
     expect(store.errors).toEqual({});
     expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /sys/restart']);
   });
+  // Leo's decision (2026-12-19): an ok action stays as it is — this pins the
+  // unchanged behaviour, with and without the toast above.
+  it('leaves an ok action alone: no toast, as today', async () => {
+    const { client, store } = setup();
+    client.answer = () => ({ status: 'ok', body: null });
+    const r = await store.call('/sys/restart', null);
+    expect(r.status).toBe('ok');
+    expect(store.toasts.list).toEqual([]);
+    expect(store.errors).toEqual({});
+    expect(client.sent.map((s) => `${s.op} ${s.path}`)).toEqual(['set /sys/restart']);
+  });
 });
 
 describe('store: events and charts', () => {
