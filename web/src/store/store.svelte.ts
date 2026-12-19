@@ -20,9 +20,10 @@ type Tree = Record<string, unknown> | unknown[];
 const MAX_EVENTS = 8;
 let eventCount = 0;
 
-// A write the gateway's relay gave up on: it waited for a remote node that
-// didn't answer (TesserAPI's timeout with reason no_answer, §10.1.2). The
-// write may have landed; unreachable and send_failed mean it never left.
+// A write or action the gateway's relay gave up on: it waited for a remote
+// node that didn't answer (TesserAPI's timeout with reason no_answer,
+// §10.1.2). It may have landed; unreachable and send_failed mean it never
+// left.
 const unconfirmed = (r: Reply) => r.status === 'timeout' && reason(r) === 'no_answer';
 
 // Whether a read-back shows a written value: a scalar as it is, every field
@@ -299,16 +300,19 @@ export class Store {
     );
   }
 
-  // Calls an action (or sends a form's patch); errors show like writes'.
+  // Calls an action (or sends a form's patch); errors show like writes'. An
+  // unconfirmed call (DESIGN.md §7.4) may have run and can't be read back —
+  // a get on an action answers not_allowed — so it toasts the action wasn't
+  // confirmed, like a write's toast, and is never sent again.
   async call(path: string, arg: unknown, timeoutMs?: number): Promise<Reply> {
     delete this.errors[path];
     this.onWrite?.(path, arg ?? null);
     const r = await this.client().request({ op: 'set', path, body: arg ?? null }, timeoutMs);
-    if (r.status !== 'ok') this.fail(path, r);
-    else {
+    if (r.status === 'ok') {
       this.toasts.clear(path);
       this.onWritten?.(path, arg ?? null);
-    }
+    } else if (unconfirmed(r)) this.toasts.show(this.t("The action wasn't confirmed"), 'warn', path);
+    else this.fail(path, r);
     return r;
   }
 

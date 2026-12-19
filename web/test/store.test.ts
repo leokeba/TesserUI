@@ -218,6 +218,25 @@ describe('store: writes the gateway could not confirm (DESIGN §7.4)', () => {
   });
 });
 
+// A relayed action that timed out (the gateway's relay gave up waiting for
+// the remote node, reason no_answer): the action may have run. A read-back
+// is impossible — a GET on an action answers not_allowed "no value to read;
+// use view=schema" — so the decided behaviour (Leo, 2026-12-19) is a warn
+// toast worded like the write reconcile's, not the raw relay error.
+describe('store: actions the gateway could not confirm', () => {
+  it('toasts the action wasn\'t confirmed when the gateway gives up', async () => {
+    const { client, store } = setup();
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/sys/restart') : { status: 'ok', body: null });
+    await store.call('/sys/restart', null);
+    // The action may have run and can't be read back (a get on an action
+    // answers not_allowed): the warn toast, worded like the write's,
+    // replaces the raw relay error, and the call is not sent again.
+    expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The action wasn't confirmed", path: '/sys/restart' }]);
+    expect(store.errors).toEqual({});
+    expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /sys/restart']);
+  });
+});
+
 describe('store: events and charts', () => {
   it('routes events to the nearest visible path', () => {
     const { store } = setup();
