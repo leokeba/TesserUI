@@ -10,6 +10,7 @@ import { Session } from '../src/store/session.svelte';
 import { storageSet } from '../src/store/storage';
 import { Store } from '../src/store/store.svelte';
 import { Subscriptions } from '../src/store/subs';
+import { askTabs } from '../src/store/tabs';
 import { FakeClient, tick } from './fake';
 
 // localStorage: its entries are its own keys, as Object.keys() reads them.
@@ -314,6 +315,87 @@ describe('a view a transient refusal left missing (DESIGN §8)', () => {
     await vi.advanceTimersByTimeAsync(500);
     // The re-read landed: the view renders once the node answers again.
     expect([reads, s.views['/']]).toEqual([2, pages]);
+    s.close();
+  });
+});
+
+describe('a tab\'s /_ui read when the route moves mid-ensure (DESIGN §6.5)', () => {
+  // The gateway's tabs are two remote peers. The clicked peer's tab effect
+  // starts ensure(clicked, 1) and holds it open; before it resolves the route
+  // moves to the other peer (home changes with it). Once the held ensure
+  // resolves, the clicked peer's /_ui must be read and its views set — not
+  // the new peer's /_ui read twice while the clicked peer's is skipped.
+  it("reads the clicked node's /_ui when the route changes while ensure is in flight (DESIGN §6.5)", async () => {
+    vi.stubGlobal('location', new URL('http://gw/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const root: Schema = {
+      type: 'object',
+      label: 'gw',
+      children: {
+        peers: {
+          type: 'object',
+          children: {
+            a: { type: 'remote', online: true, schema: 'ha' } as Schema,
+            b: { type: 'remote', online: true, schema: 'hb' } as Schema,
+          },
+        },
+      },
+    };
+    const schemaA: Schema = { type: 'object', label: 'A', children: { _ui: { type: 'custom', ui: { hidden: true } } } };
+    const schemaB: Schema = { type: 'object', label: 'B', children: { _ui: { type: 'custom', ui: { hidden: true } } } };
+    const pages: Record<string, { id: string; items: never[] }[]> = { a: [{ id: 'a', items: [] }], b: [{ id: 'b', items: [] }] };
+    const uiReads: string[] = [];
+    const client = new FakeClient();
+    client.answer = (r: Request) => {
+      if (r.view === 'info') return { status: 'ok', body: { protocol: 2, hash: 'x', id: 'gw' } };
+      if (r.view === 'schema' && r.path === '/') return { status: 'ok', body: root };
+      if (r.view === 'schema' && (r.path === '/peers/a' || r.path === '/peers/b')) {
+        if (r.depth === 1) return undefined;
+        return { status: 'ok', body: r.path === '/peers/a' ? schemaA : schemaB };
+      }
+      if (r.op === 'get' && r.path.endsWith('/_ui')) {
+        uiReads.push(r.path);
+        return { status: 'ok', body: { pages: pages[r.path.split('/')[2]] } };
+      }
+      return { status: 'ok', body: null };
+    };
+    const s = new Session({ api: 'http://gw/api', ws: '/ws', transport: 'ws' });
+    (s as unknown as { use(c: FakeClient): void }).use(client);
+    client.state('open');
+    for (let i = 0; i < 10; i++) await tick();
+    expect(s.loaded).toBe(true);
+    expect(s.tabs()).toEqual(['/', '/peers/a', '/peers/b']);
+
+    // As App's tab effect does: home is derived from the route, and want
+    // includes the shown node's /_ui plus the nodes whose root isn't read.
+    let home = '/peers/a';
+    const asked = new Set<string>();
+    const want = (h: string) => [h + '/_ui', ...s.tabs().slice(1).filter((p) => !s.schemaAt(p)?.tree && !s.isOffline(p))].filter((p) => p !== '//_ui');
+    const first = askTabs(s, () => home, home + '/_ui', want(home), asked);
+    for (let i = 0; i < 5 && !client.held.some((h) => h.req.path === '/peers/a' && h.req.depth === 1); i++) await tick();
+    expect(client.held.map((h) => h.req.path)).toEqual(['/peers/a']);
+    // The route moves to the other peer while the clicked node's ensure is
+    // still waiting; the effect runs again for the new home.
+    home = '/peers/b';
+    const second = askTabs(s, () => home, home + '/_ui', want(home), asked);
+    for (let i = 0; i < 5 && !client.held.some((h) => h.req.path === '/peers/b' && h.req.depth === 1); i++) await tick();
+    expect(client.held.map((h) => h.req.path)).toEqual(['/peers/a', '/peers/b']);
+    const reply = (path: string, body: Schema) => {
+      const i = client.held.findIndex((h) => h.req.path === path && h.req.depth === 1);
+      const [h] = client.held.splice(i, 1);
+      h.resolve({ status: 'ok', body });
+    };
+    reply('/peers/a', schemaA);
+    for (let i = 0; i < 5; i++) await tick();
+    reply('/peers/b', schemaB);
+    await Promise.all([first, second]);
+
+    // The clicked node's /_ui was read (once), and its views are set; the
+    // other peer's read once too, not twice.
+    expect(uiReads.filter((p) => p === '/peers/a/_ui')).toHaveLength(1);
+    expect(uiReads.filter((p) => p === '/peers/b/_ui')).toHaveLength(1);
+    expect(s.views['/peers/a']?.map((v) => v.id)).toEqual(['a']);
+    expect(s.views['/peers/b']?.map((v) => v.id)).toEqual(['b']);
     s.close();
   });
 });

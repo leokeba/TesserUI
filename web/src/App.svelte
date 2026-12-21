@@ -28,6 +28,7 @@
   import SignIn from './SignIn.svelte';
   import type { Session } from './store/session.svelte';
   import { storageGet, storageSet } from './store/storage';
+  import { askTabs } from './store/tabs';
   import ViewPage from './ViewPage.svelte';
 
   // full: the UI is the whole page (the node's own), not embedded. A
@@ -108,17 +109,7 @@
     if (!tabs) return;
     const ui = home + '/_ui';
     const want = [ui, ...nodes.filter((p) => !session.schemaAt(p)?.tree && !session.isOffline(p))].filter((p) => p !== '//_ui');
-    untrack(async () => {
-      for (const p of want) {
-        const key = p === ui ? p : p + ' ' + session.schemaAt(p)?.schema;
-        if (asked.has(key)) continue;
-        asked.add(key);
-        if (p !== ui) await session.fetchSchema(p, 0);
-        else if (await session.ensure(home, 1)) await session.loadViews(home);
-        // Offline: no views until it's back (asked again then).
-        else (session.views[home] = []), asked.delete(p);
-      }
-    });
+    untrack(() => askTabs(session, () => home, ui, want, asked));
   });
 
   const views = $derived(top === '/' ? session.views[home] : undefined);
