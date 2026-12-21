@@ -40,6 +40,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import { chromium } from '@playwright/test';
+import { waitForValues } from './wait-for-values.mjs';
 
 const WEB = new URL('..', import.meta.url);
 const BRIDGE = new URL('../../bridge/', import.meta.url); // TesserUI/bridge, beside web/
@@ -288,14 +289,6 @@ async function resolveTabHrefs(ip, peers) {
 // it out), the click's own wait covers it; counting first and falling through to the
 // text suffix would throw that wait away, and the suffix matches no tab any more.
 const tabFor = (page, peer) => (peer.href ? page.locator(`nav.tabs a[href="${peer.href}"]`).first() : tabBy(page, peer.suffix));
-// "The page shows values": live state and at least one non-empty readout.
-const waitForValues = (page, timeoutMs) =>
-  page.waitForFunction(
-    () => /Live|Polling/.test(document.querySelector('.state')?.textContent ?? '') &&
-      [...document.querySelectorAll('output')].some((o) => (o.textContent ?? '').trim() !== ''),
-    { timeout: timeoutMs },
-  );
-
 async function makePage(browser, outDir2) {
   const page = await browser.newPage();
   // Headless Chromium may expose navigator.serial; the launcher then hides the
