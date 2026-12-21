@@ -310,8 +310,10 @@ describe('a view a transient refusal left missing (DESIGN §8)', () => {
     client.state('open');
     // The load chain runs to the refused read; every other reply is immediate.
     await vi.advanceTimersByTimeAsync(0);
-    // The first read was refused: the view is missing, the retry pending.
-    expect([reads, s.views['/']]).toEqual([1, []]);
+    // The first read was refused: the views are still loading (undefined, not
+    // [], which would send the router to the node's first page), the retry
+    // pending.
+    expect([reads, s.views['/']]).toEqual([1, undefined]);
     await vi.advanceTimersByTimeAsync(500);
     // The re-read landed: the view renders once the node answers again.
     expect([reads, s.views['/']]).toEqual([2, pages]);

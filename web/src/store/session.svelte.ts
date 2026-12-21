@@ -466,15 +466,22 @@ export class Session extends Schemas {
   // whole visit (2026-12-08: a refused /_ui, no second frame in 30 s, the
   // tab empty until the script's reload).
   async loadViews(node: string) {
-    this.views[node] = [];
-    if (!this.pageSchema(node)?.children?._ui) return;
+    // Undefined until the read settles: [] means "no views", and the router
+    // would leave for the node's first page before its views arrive.
+    if (!this.pageSchema(node)?.children?._ui) {
+      this.views[node] = [];
+      return;
+    }
     for (let attempt = 0; ; attempt++) {
       const r = await this.client.request({ op: 'get', path: joinPath(node, '_ui') });
       if (r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages)) {
         this.views[node] = relocate(r.body.pages as unknown as ViewPage[], node);
         return;
       }
-      if (attempt === 4 || (r.status !== 'busy' && r.status !== 'timeout')) return;
+      if (attempt === 4 || (r.status !== 'busy' && r.status !== 'timeout')) {
+        this.views[node] = [];
+        return;
+      }
       await new Promise((done) => setTimeout(done, 500 * 2 ** attempt));
     }
   }
