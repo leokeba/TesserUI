@@ -9,6 +9,8 @@ import { isCut, joinPath, mergeSchema, parentPath, remoteOf, schemaAt, segments,
 import type { Store } from './store.svelte';
 import { CACHE, storageGet, storageSet } from './storage';
 
+const broken = (r: Reply) => r.status === 'timeout' && reason(r) === 'broken';
+
 export abstract class Schemas {
   // Bumped whenever the schema tree changes: models derive from it.
   schemaVersion = $state(0);
@@ -146,7 +148,7 @@ export abstract class Schemas {
       // a timed-out set may have landed (apply.ts). A `low_memory` busy
       // while splitting is not either: the caller asks for less instead
       // (read()'s depth-1 path).
-      const transient = r.op === 'get' && (reply.status === 'busy' || reply.status === 'timeout') && !(split && lowMemory(reply));
+      const transient = r.op === 'get' && (reply.status === 'busy' || reply.status === 'timeout') && !(split && (lowMemory(reply) || broken(reply)));
       if (!(pendingLimit || memory || transient) || attempt === 4) return reply;
       await new Promise((done) => setTimeout(done, memory ? 500 * 2 ** attempt : 200 * (attempt + 1)));
     }
@@ -183,7 +185,8 @@ export abstract class Schemas {
     }
     const r = await this.ask({ op: 'get', path, view: 'schema', depth }, depth > 1);
     // Too large for a response, or for the node's memory: a level at a time.
-    if ((r.status === 'too_large' || lowMemory(r)) && depth > 1) {
+    // So is one that a log line broke: shorter lines get through between two.
+    if ((r.status === 'too_large' || lowMemory(r) || broken(r)) && depth > 1) {
       if (!(await this.fetchSchema(path, 1, quiet))) return false;
       const s = this.schemaAt(path);
       const tree = s?.type === 'remote' ? s.tree : s;

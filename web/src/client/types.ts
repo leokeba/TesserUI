@@ -62,6 +62,8 @@ export interface Client {
   // predates view=info; and the features its view=info lists.
   protocol?: number;
   features?: string[];
+  // Whether `path` is below a remote node: its reads take turns (FORWARDED).
+  far?: (path: string) => boolean;
   // timeoutMs: REQUEST_TIMEOUT_MS by default; longer for deferred actions.
   request(r: Request, timeoutMs?: number): Promise<Reply>;
   onNotify(fn: (n: Notification) => void): void;
@@ -69,6 +71,11 @@ export interface Client {
   connect(): void;
   close(): void;
 }
+
+// Requests below remote nodes in flight at once: a gateway forwards 4 for all
+// its clients (TesserAPI's maxPending) and refuses the others `busy`. A page
+// of a peer asks for a dozen; one place is left for a write or another client.
+export const FORWARDED = 3;
 
 export const REQUEST_TIMEOUT_MS = 6000;
 // Deferred actions reply when their work is done: TesserAPI's own limit

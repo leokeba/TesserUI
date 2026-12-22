@@ -357,6 +357,8 @@ export class Session extends Schemas {
   private use(client: Client) {
     this.client = client;
     this.kind = client.kind;
+    client.far = (path) => !!remoteOf(this.root, path);
+    this.subs.line = this.line() || /\/s$/.test(this.config.api);
     client.onNotify((n) => this.notify(n));
     client.onState((s) => {
       if (this.client !== client) return;
@@ -366,10 +368,19 @@ export class Session extends Schemas {
       // The banner said it was lost.
       if (this.loaded && !this.restarting) this.store.toasts.show(this.t('Connected again'), 'ok');
       // A line forgets its token when it reconnects.
-      if (this.line()) this.relog().then(() => this.resume());
+      if (this.subs.line) this.open();
       else this.resume();
     });
     client.connect();
+  }
+
+  // A line's node answers once booted, and may hold another page's
+  // subscriptions (Subscriptions.release()).
+  private async open() {
+    if (this.line()) await this.relog();
+    await this.patient({ op: 'get', path: '/', view: 'info' });
+    await this.subs.release();
+    this.resume();
   }
 
   // After an action: a node that stops answering within a few seconds (a
@@ -553,6 +564,7 @@ export class Session extends Schemas {
       this.event(n);
       return;
     }
+    this.subs.stray(n.path);
     this.store.notify(n);
     if (n.overflow) this.subs.reread(n.path);
     // A remote node's value turning up in a change ({"peer": null}) means its

@@ -13,6 +13,9 @@ export function storageGet(key: string): string | null {
 // to anything else, a token above all.
 export const CACHE = 'tesserui:schema:';
 
+// The paths subscribed to over a line (Subscriptions.release()).
+export const LINE_SUBS = 'tesserui:line-subs';
+
 export function storageSet(key: string, value: string | null, again = !key.startsWith(CACHE)) {
   try {
     if (value === null) localStorage.removeItem(key);

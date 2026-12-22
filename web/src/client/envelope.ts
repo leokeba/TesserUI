@@ -2,7 +2,7 @@
 // (DESIGN.md §9.2). Numeric ids, a timeout per request, reconnection with backoff.
 
 import { isObject, parse, stringify } from './json';
-import { REQUEST_TIMEOUT_MS, type Client, type ConnState, type Notification, type Reply, type Request } from './types';
+import { FORWARDED, REQUEST_TIMEOUT_MS, type Client, type ConnState, type Notification, type Reply, type Request } from './types';
 
 export interface Link {
   // Resolves once the link can send; onClose fires once, whenever it ends.
@@ -21,6 +21,7 @@ const QUIET_MS = 10000;
 interface Pending {
   resolve: (r: Reply) => void;
   timer: ReturnType<typeof setTimeout>;
+  far: boolean;
 }
 
 export class EnvelopeClient implements Client {
@@ -28,6 +29,11 @@ export class EnvelopeClient implements Client {
   private link: Link | null = null;
   private nextId = 1;
   private pending = new Map<number, Pending>();
+  // Reads and subscriptions below remote nodes, waiting for their turn; and
+  // how many calls are being forwarded.
+  private waiting: { r: Request; timeoutMs: number; resolve: (r: Reply) => void }[] = [];
+  private forwarding = 0;
+  far?: (path: string) => boolean;
   private notify: ((n: Notification) => void)[] = [];
   private stateFns: ((s: ConnState) => void)[] = [];
   private attempt = 0;
@@ -104,15 +110,30 @@ export class EnvelopeClient implements Client {
 
   request(r: Request, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Reply> {
     return new Promise((resolve) => {
-      if (!this.link || this.state !== 'open') return resolve({ status: 'disconnected', body: null });
-      const id = this.nextId++;
-      const timer = setTimeout(() => this.settle(id, { status: 'timeout', body: { error: 'timeout', message: 'no reply' } }), timeoutMs);
-      this.pending.set(id, { resolve, timer });
-      const env: Record<string, unknown> = { id, ...r };
-      if (r.body === undefined) delete env.body;
-      // A message the link couldn't write fails at once.
-      this.link.send(stringify(env))?.catch(() => this.settle(id, { status: 'disconnected', body: null }));
+      const far = (r.op === 'get' || r.op === 'sub' || r.op === 'set') && !!this.far?.(r.path);
+      if (r.op === 'unsub') {
+        // It goes at once: a subscribe still waiting would land after it, and
+        // stay on the node.
+        const gone = this.waiting.filter((w) => w.r.op === 'sub' && w.r.path === r.path);
+        this.waiting = this.waiting.filter((w) => !gone.includes(w));
+        for (const w of gone) w.resolve({ status: 'disconnected', body: null });
+      }
+      // A write doesn't wait behind a page's reads.
+      if (far && r.op !== 'set' && this.forwarding >= FORWARDED && this.link) this.waiting.push({ r, timeoutMs, resolve });
+      else this.write(r, timeoutMs, resolve, far);
     });
+  }
+
+  private write(r: Request, timeoutMs: number, resolve: (r: Reply) => void, far: boolean) {
+    if (!this.link || this.state !== 'open') return resolve({ status: 'disconnected', body: null });
+    const id = this.nextId++;
+    const timer = setTimeout(() => this.settle(id, { status: 'timeout', body: { error: 'timeout', message: 'no reply' } }), timeoutMs);
+    if (far) this.forwarding++;
+    this.pending.set(id, { resolve, timer, far });
+    const env: Record<string, unknown> = { id, ...r };
+    if (r.body === undefined) delete env.body;
+    // A message the link couldn't write fails at once.
+    this.link.send(stringify(env))?.catch(() => this.settle(id, { status: 'disconnected', body: null }));
   }
 
   private settle(id: number, r: Reply) {
@@ -120,7 +141,12 @@ export class EnvelopeClient implements Client {
     if (!p) return;
     this.pending.delete(id);
     clearTimeout(p.timer);
+    if (p.far) this.forwarding--;
     p.resolve(r);
+    while (this.waiting.length && this.forwarding < FORWARDED) {
+      const w = this.waiting.shift()!;
+      this.write(w.r, w.timeoutMs, w.resolve, true);
+    }
   }
 
   private receive(text: string) {
@@ -129,6 +155,10 @@ export class EnvelopeClient implements Client {
     try {
       msg = parse(text);
     } catch {
+      // A reply broken on the way (a log line in the middle of it, on a
+      // console's UART): lost, known now rather than at its timeout.
+      const id = /^\{"id":(\d+),"status":/.exec(text)?.[1];
+      if (id) this.settle(+id, { status: 'timeout', body: { error: 'timeout', reason: 'broken', message: 'the reply was damaged' } });
       return;
     }
     if (!isObject(msg)) return;
@@ -148,6 +178,8 @@ export class EnvelopeClient implements Client {
       p.resolve({ status: 'disconnected', body: null });
     }
     this.pending.clear();
+    this.forwarding = 0;
+    for (const w of this.waiting.splice(0)) w.resolve({ status: 'disconnected', body: null });
   }
 }
 

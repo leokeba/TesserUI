@@ -3,7 +3,8 @@
 // everything, over plain HTTP), plus one for the tree's events.
 
 import { lowMemory, reason, type Client, type Reply, type Request } from '../client/types';
-import { isUnder, segments } from '../model/schema';
+import { isUnder, joinPath, segments } from '../model/schema';
+import { LINE_SUBS, storageGet, storageSet } from './storage';
 import type { Store } from './store.svelte';
 
 export interface SubSpec {
@@ -49,6 +50,8 @@ interface Active {
   reading?: boolean;
   wait: number;
   due: number;
+  // Too large for a subscription's reply: polled in pieces.
+  large?: boolean;
   // The last time its values came.
   ok: number;
 }
@@ -71,8 +74,37 @@ export class Subscriptions {
   // A page hidden for a while gives its subscriptions back (DESIGN.md §7.3):
   // what it wants is kept, and subscribed again when it wakes.
   asleep = false;
+  // Paths whose state is too large for a reply: subscribed to without it at once.
+  private large = new Set<string>();
   // Names of the children of a path, for reading a too-large page in pieces.
   childNames: (path: string) => string[] = () => [];
+
+  // A node over a line (serial, Bluetooth, a port through the bridge) keeps
+  // its subscriptions when the page goes: nothing tells it.
+  line = false;
+
+  // Gives back those an earlier page left on the line, which would hold the
+  // client's 4 (subscription_limit). They are kept by path, for every line: a
+  // node without them ignores it.
+  async release() {
+    const paths: string[] = JSON.parse(storageGet(LINE_SUBS) ?? '[]');
+    await Promise.all(paths.map((path) => this.client().request({ op: 'unsub', path }, 2000)));
+    storageSet(LINE_SUBS, null, false);
+  }
+
+  // A change nothing here asked for, from a subscription another page left.
+  stray(path: string) {
+    if (!this.line || [...this.active.values()].some((a) => a.spec.path === path)) return;
+    this.client().request({ op: 'unsub', path });
+  }
+
+  private sub(r: Request): Promise<Reply> {
+    if (this.line) {
+      const paths: string[] = JSON.parse(storageGet(LINE_SUBS) ?? '[]');
+      if (!paths.includes(r.path)) storageSet(LINE_SUBS, JSON.stringify([...paths, r.path].slice(-32)), false);
+    }
+    return this.client().request(r);
+  }
 
   constructor(
     private client: () => Client,
@@ -159,6 +191,7 @@ export class Subscriptions {
   // subscriptions, and the page asks for its own again.
   forget() {
     this.active.clear();
+    this.large.clear();
     this.events = 'off';
     this.hints = true;
     this.store.stale = {};
@@ -230,9 +263,11 @@ export class Subscriptions {
   // less often, and its values marked stale after a while.
   private async poll(a: Active) {
     a.reading = true;
-    const fresh = await this.read(a.spec);
+    const start = Date.now();
+    const fresh = a.large ? !(await this.readInPieces(a.spec)).length : await this.read(a.spec);
     a.reading = false;
-    a.wait = fresh ? POLL_MS : Math.min(a.wait * 2, MAX_POLL_MS);
+    // Pieces of a large page take most of a slow link: a fifth of its time.
+    a.wait = fresh ? Math.max(POLL_MS, a.large ? 4 * (Date.now() - start) : 0) : Math.min(a.wait * 2, MAX_POLL_MS);
     a.due = Date.now() + a.wait;
     this.mark(a, fresh);
   }
@@ -256,21 +291,43 @@ export class Subscriptions {
     // That of / takes the events' with it: asked for again after this.
     if (this.unsub(a) && path === '/' && this.events === 'on') this.events = 'failed';
     a.taken = true;
-    let r = await this.client().request({ op: 'sub', path, keys, depth, interval: 100 });
+    let r: Reply = { status: 'too_large', body: null };
+    if (!this.large.has(path)) r = await this.sub({ op: 'sub', path, keys, depth, interval: 100 });
     a.taken = r.status === 'ok' || r.status === 'timeout';
+    if (r.status === 'too_large') this.large.add(path);
     if (!this.isCurrent(a)) return;
     // Asleep meanwhile: woken, it subscribes again.
     if (this.asleep) return void this.unsub(a);
     if (r.status === 'too_large') {
       a.taken = true;
-      r = await this.client().request({ op: 'sub', path, keys, depth, interval: 100, snapshot: false });
+      r = await this.sub({ op: 'sub', path, keys, depth, interval: 100, snapshot: false });
       a.taken = r.status === 'ok' || r.status === 'timeout';
+      if (!this.isCurrent(a)) return;
       if (r.status === 'ok') {
         a.failed = false;
         a.mode = 'sub';
-        this.mark(a, await this.readInPieces(a.spec));
+        // Those that didn't come (a lost message, a busy gateway) are asked
+        // for again: no change would bring them.
+        let missing = await this.readInPieces(a.spec);
+        this.mark(a, !missing.length);
+        for (let wait = 500; missing.length && wait <= 16000; wait *= 2) {
+          await new Promise((done) => setTimeout(done, wait));
+          if (!this.isCurrent(a) || this.asleep || a.failed) return;
+          missing = await this.readInPieces(a.spec, missing);
+          this.mark(a, !missing.length);
+        }
         return;
       }
+    }
+    if (r.status === 'too_large') {
+      // A gateway before TesserAPI's blind subscriptions (§14) asks the peer
+      // for the snapshot all the same: polled, in pieces.
+      a.mode = 'poll';
+      a.failed = false;
+      a.large = true;
+      this.schedule();
+      this.widen();
+      return this.poll(a);
     }
     if (r.status === 'ok') {
       a.failed = false;
@@ -324,10 +381,10 @@ export class Subscriptions {
   private async subscribeEvents() {
     this.events = 'on';
     this.toasts = this.toastsOnly();
-    let r = await this.client().request(this.toasts ? TOASTS : EVENTS);
+    let r = await this.sub(this.toasts ? TOASTS : EVENTS);
     if (r.status === 'bad_request' && this.toasts && this.events === 'on') {
       this.hints = this.toasts = false;
-      r = await this.client().request(EVENTS);
+      r = await this.sub(EVENTS);
     }
     if (r.status === 'ok') this.store.noEvents = false;
     if (this.events !== 'on' || r.status === 'ok') return;
@@ -345,20 +402,22 @@ export class Subscriptions {
   private async read(spec: SubSpec): Promise<boolean> {
     const r = await this.client().request({ op: 'get', path: spec.path, keys: spec.keys, depth: spec.depth });
     if (r.status === 'ok') this.store.snapshot(spec.path, r.body, spec.depth, spec.keys);
-    else if (r.status === 'too_large' || lowMemory(r)) return (await this.readInPieces(spec)) && !lowMemory(r);
+    else if (r.status === 'too_large' || lowMemory(r)) return !(await this.readInPieces(spec)).length && !lowMemory(r);
     return r.status === 'ok';
   }
 
-  // One get per child, when the whole page doesn't fit in a response.
-  private async readInPieces(spec: SubSpec): Promise<boolean> {
-    const names = spec.keys ? spec.keys.split(',') : this.childNames(spec.path);
-    let all = true;
+  // One get per child, when the whole page doesn't fit in a response; and per
+  // child of a child that doesn't fit either.
+  // Returns the names that didn't come.
+  private async readInPieces(spec: SubSpec, names = spec.keys ? spec.keys.split(',') : this.childNames(spec.path)): Promise<string[]> {
+    const missing: string[] = [];
     for (const name of names) {
       const r = await this.client().request({ op: 'get', path: spec.path, keys: name, depth: spec.depth });
+      const path = joinPath(spec.path, name);
       if (r.status === 'ok') this.store.snapshot(spec.path, r.body, spec.depth, name);
-      else all = false;
+      else if (r.status !== 'too_large' || spec.depth === 0 || !this.childNames(path).length || (await this.readInPieces({ path, depth: spec.depth && spec.depth - 1 })).length) missing.push(name);
     }
-    return all;
+    return missing;
   }
 
   private isCurrent(a: Active) {
