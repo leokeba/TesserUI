@@ -31,7 +31,7 @@
 //   --mode http-gateway    gledopto-c's own page over Wi-Fi HTTP: no serial line
 //   --mode direct-peer     devkit-2's own page directly: no gateway
 //
-// Usage: node scripts/gateway-ui.mjs --mode <m> --out <dir> [--a N] [--b N] [--c-min M]
+// Usage: node scripts/gateway-ui.mjs --mode <m> --out <dir> [--boards <file>] [--a N] [--b N] [--c-min M]
 //                                          [--d N] [--e-min M] [--c-sec S] [--e-sec S]
 // Results (events.jsonl, samples.jsonl; serial.jsonl for the serial modes, ws.jsonl for
 // the direct ones — the frames the launcher's line carried) go in --out, outside the repo.
@@ -41,17 +41,19 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } fro
 import { WebSocketServer, WebSocket } from 'ws';
 import { chromium } from '@playwright/test';
 import { waitForValues } from './wait-for-values.mjs';
+import { boardIp, loadBenchBoards } from './bench-boards.mjs';
 
 const WEB = new URL('..', import.meta.url);
 const BRIDGE = new URL('../../bridge/', import.meta.url); // TesserUI/bridge, beside web/
 
 // The bench (tk_boards.json). gledopto-c is the gateway on USB; devkit-2 the peer to
 // measure; gledopto-d a known-faulty radio, kept as a peer but counted apart.
+// The boards' addresses come from the bench's boards file (--boards, else
+// $TK_BOARDS, the file tk reads), not constants: a hardcoded address goes
+// stale when a board moves (devkit-2: 192.168.10.28 -> 192.168.10.6 on
+// 2026-12-21, and every sample lost its devkit-2 row to "fetch failed").
 const C_PATH = '/dev/serial/by-path/pci-0000:00:14.0-usb-0:9:1.0-port0'; // gateway
 const NEVER_TOUCH = '/dev/serial/by-path/pci-0000:00:14.0-usb-0:10:1.0-port0'; // "soleil"
-const C_IP = '192.168.10.10';
-const D2_IP = '192.168.10.28';
-const D_IP = '192.168.10.25'; // gledopto-d over Wi-Fi (tesserkit-ce48.local); never open its port
 // The boards' MAC ids, as /sys/peers/status lists them (lowercase, no colons): a peer's
 // mount name under /peers is looked up by it, not guessed from the label.
 const C_MAC = '704bca8fbde4';
@@ -64,6 +66,20 @@ const RELAY_PORT = 8911;
 
 const args = process.argv.slice(2);
 const arg = (f, d) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : d; };
+const boardsFile = arg('--boards', process.env.TK_BOARDS);
+let benchBoards = null;
+if (boardsFile) {
+  try { benchBoards = loadBenchBoards(boardsFile); }
+  catch (e) { die(`cannot read the bench boards file ${boardsFile}: ${e.message}`); }
+}
+const benchIp = (name) => {
+  const ip = benchBoards && boardIp(benchBoards, name);
+  if (!ip) die(`no usable url for ${name} in the bench boards file (${boardsFile ?? 'none given: pass --boards or set TK_BOARDS'})`);
+  return ip;
+};
+const C_IP = benchIp('gledopto-c');
+const D2_IP = benchIp('devkit-2');
+const D_IP = benchIp('gledopto-d'); // over Wi-Fi (tesserkit-ce48.local); never open its port
 const mode = arg('--mode', 'serial-nowtp');
 if (!['serial-nowtp', 'serial-udp', 'http-gateway', 'direct-peer'].includes(mode)) die('bad --mode');
 const outDir = arg('--out');

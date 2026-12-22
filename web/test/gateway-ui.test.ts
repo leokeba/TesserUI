@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { waitForValues } from '../scripts/wait-for-values.mjs';
+import { boardIp } from '../scripts/bench-boards.mjs';
 
 // gateway-ui.mjs's waitForValues (scripts/gateway-ui.mjs:292-297): "the page
 // shows values" — live state and at least one non-empty readout. Its callers
@@ -37,5 +38,29 @@ describe('gateway-ui waitForValues', () => {
     expect(typeof calls[0][0]).toBe('function');
     expect(calls[0][1]).toBeUndefined();
     expect(calls[0][2]).toEqual({ timeout: 120000 });
+  });
+});
+
+// gateway-ui.mjs's bench board IPs (scripts/gateway-ui.mjs:52-54): the
+// sampler polls http://${IP}/api/sys/status for all three boards. D2_IP
+// still hardcodes devkit-2's old address, 192.168.10.28, while the bench's
+// boards file (tk_boards.json, 2026-12-21) lists it at 192.168.10.6, so
+// every sample of the 2026-12-21 run2c lost its devkit-2 row to
+// d2={"error":"fetch failed"}. C_IP and D_IP are stale the same way.
+// boardIp must take the address from the parsed boards file, not a constant.
+//
+// Scenario: a boards file (the tk_boards/hil_boards format: a `boards`
+// array of { name, url }) listing devkit-2 at http://192.168.10.6.
+// boardIp(boards, 'devkit-2') must return '192.168.10.6'.
+describe('gateway-ui bench boards', () => {
+  it('reads devkit-2\'s current IP from the boards file, not the stale constant', () => {
+    const boards = {
+      boards: [
+        { name: 'gledopto-c', url: 'http://192.168.10.10' },
+        { name: 'devkit-2', url: 'http://192.168.10.6' },
+        { name: 'gledopto-d', url: 'http://192.168.10.25' },
+      ],
+    };
+    expect(boardIp(boards, 'devkit-2')).toBe('192.168.10.6');
   });
 });
