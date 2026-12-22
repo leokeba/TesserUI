@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { serialLink } from '../src/client/lines';
+import { Session } from '../src/store/session.svelte';
+
+void serialLink; // importing client/lines.ts registers links.serial for useSerial().
+
+// localStorage: its entries are its own keys, as Object.keys() reads them.
+class Memory {
+  [key: string]: unknown;
+  full = false;
+  getItem(k: string) {
+    return (this[k] as string) ?? null;
+  }
+  setItem(k: string, v: string) {
+    if (this.full && Object.keys(this).some((x) => x.startsWith('tesserui:schema:'))) throw new Error('QuotaExceededError');
+    this[k] = v;
+  }
+  removeItem(k: string) {
+    delete this[k];
+  }
+}
+Object.defineProperty(Memory.prototype, 'full', { enumerable: false, writable: true });
+
+// A serial port whose device output the test pushes, recording what the
+// page writes. A schema reply is broken by a UART log line
+// landing inside it, as when the saved Wi-Fi was missing and the firmware
+// logged warnings on UART0 every few seconds: the reply arrives as a
+// truncated first line, a log line, and the rest on a third line; the
+// request ends at its truncated line. By default only the first such reply
+// is broken; with `every`, all of them.
+function fakePort(every = false) {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  let device!: ReadableStreamDefaultController<Uint8Array>;
+  const written: string[] = [];
+  let firstSchema = true;
+  const reply = (id: number, body: unknown) => {
+    const text = JSON.stringify({ id, status: 'ok', body });
+    if (body && typeof body === 'object' && 'children' in body && (every || firstSchema)) {
+      firstSchema = false;
+      const cut = 24;
+      device.enqueue(enc.encode(`${text.slice(0, cut)}\nW (3551) wifi: Password length matches the expected length, but it is not a valid password.\n${text.slice(cut)}\n`));
+      return;
+    }
+    device.enqueue(enc.encode(text + '\n'));
+  };
+  const port = {
+    readable: null as ReadableStream<Uint8Array> | null,
+    writable: null as WritableStream<Uint8Array> | null,
+    async open() {
+      port.readable = new ReadableStream({ start: (c) => void (device = c) });
+      port.writable = new WritableStream({
+        write(chunk) {
+          const text = dec.decode(chunk);
+          written.push(text);
+          if (!text.startsWith('{"id":')) return;
+          const request = JSON.parse(text) as { id: number; view?: string; path?: string; depth?: number };
+          if (request.view === 'info') reply(request.id, { protocol: 2, hash: 'h1', id: 'dev' });
+          else if (request.view === 'schema' && request.path === '/') reply(request.id, { type: 'object', id: 'dev', children: {} });
+          else reply(request.id, null);
+        },
+      });
+    },
+    async setSignals() {},
+    async close() {},
+    getInfo: () => ({ usbVendorId: 0x10c4, usbProductId: 0xea60 }),
+  };
+  return { port, written };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('loading over a line (DESIGN §9.2)', () => {
+  it('loads when a log line breaks the first schema reply', async () => {
+    // Scenario: the first get / view=schema depth=3 reply is split by a
+    // UART log line. The page must ask again, for less, and load from the
+    // second reply instead of staying on "Loading…".
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://node.local/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const f = fakePort();
+    const s = new Session({ api: 'http://node.local/api', ws: null, transport: 'serial' });
+    s.useSerial(f.port as unknown as SerialPort);
+    await vi.advanceTimersByTimeAsync(40000);
+    const schemaReads = f.written.filter((text) => {
+      try {
+        const r = JSON.parse(text) as { view?: string; path?: string; depth?: number };
+        return r.view === 'schema' && r.path === '/';
+      } catch {
+        return false;
+      }
+    });
+    expect(schemaReads.length).toBeGreaterThanOrEqual(2);
+    expect(s.loaded).toBe(true);
+    s.close();
+  });
+
+  it('shows an error, not just Loading…, when every schema reply is broken', async () => {
+    // Scenario: every schema reply is split by a UART log line, so the
+    // bounded retries run out. The session must not stay silently on "Loading…": it stays
+    // unloaded, and a visible error says the schema could not be read.
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://node.local/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const f = fakePort(true);
+    const s = new Session({ api: 'http://node.local/api', ws: null, transport: 'serial' });
+    s.useSerial(f.port as unknown as SerialPort);
+    await vi.advanceTimersByTimeAsync(40000);
+    const schemaReads = f.written.filter((text) => {
+      try {
+        const r = JSON.parse(text) as { view?: string; path?: string; depth?: number };
+        return r.view === 'schema' && r.path === '/';
+      } catch {
+        return false;
+      }
+    });
+    // One at depth 3, then five for less, and it gives up.
+    expect(schemaReads).toHaveLength(6);
+    expect(s.loaded).toBe(false);
+    expect(s.store.toasts.list).toMatchObject([{ kind: 'error', path: '/' }]);
+    s.close();
+  });
+});

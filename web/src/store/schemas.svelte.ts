@@ -196,7 +196,10 @@ export abstract class Schemas {
       return true;
     }
     if (r.status !== 'ok') {
-      if (!quiet && r.status !== 'timeout' && r.status !== 'disconnected' && !lowMemory(r)) this.store.fail(path, r);
+      // A timeout (asked again by ask() already) is told only when it leaves
+      // the whole page on "Loading…", not for each part of a slow peer's.
+      const silent = quiet || r.status === 'disconnected' || (r.status === 'timeout' && !!this.root.children);
+      if (!silent && !lowMemory(r)) this.store.fail(path, r);
       return false;
     }
     this.merge(path, r.body as Schema);
