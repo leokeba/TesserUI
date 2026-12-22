@@ -8,12 +8,16 @@ export class FakeClient implements Client {
   protocol?: number;
   features?: string[];
   sent: Request[] = [];
+  // The timeoutMs of each request in `sent`, in the same order (undefined
+  // when the caller passed none), so tests can pin forwarding.
+  timeouts: (number | undefined)[] = [];
   held: { req: Request; resolve: (r: Reply) => void }[] = [];
   answer: ((r: Request) => Reply | undefined) | null = null;
   private notifyFns: ((n: Notification) => void)[] = [];
 
-  request(r: Request): Promise<Reply> {
+  request(r: Request, timeoutMs?: number): Promise<Reply> {
     this.sent.push(r);
+    this.timeouts.push(timeoutMs);
     // A node predates view=info (protocol 1) unless the test says otherwise.
     const a = this.answer?.(r) ?? (r.view === 'info' ? { status: 'bad_request', body: { error: 'bad_request', message: 'view must be value, schema or hash' } } : undefined);
     if (a) return Promise.resolve(a);

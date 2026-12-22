@@ -250,6 +250,8 @@ describe('store: actions the gateway could not confirm', () => {
     expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The action wasn't confirmed", path: '/go' }]);
     expect(store.errors).toEqual({});
     expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /go']);
+    // The deferred timeout is forwarded to the client, not dropped.
+    expect(client.timeouts).toEqual([DEFERRED_TIMEOUT_MS]);
   });
   // Leo's decision (2026-12-19): an ok action stays as it is — this pins the
   // unchanged behaviour, with and without the toast above.
