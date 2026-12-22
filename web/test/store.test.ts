@@ -235,6 +235,8 @@ describe('store: actions the gateway could not confirm', () => {
     expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The action wasn't confirmed", path: '/sys/restart' }]);
     expect(store.errors).toEqual({});
     expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /sys/restart']);
+    // A plain call passes no timeout, so none is forwarded.
+    expect(client.timeouts).toEqual([undefined]);
   });
   // A deferred action (schema "deferred": true) is called with
   // DEFERRED_TIMEOUT_MS (Action.svelte, Table.svelte): its no_answer timeout
