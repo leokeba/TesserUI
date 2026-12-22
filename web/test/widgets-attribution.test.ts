@@ -40,7 +40,7 @@ describe('widgets-attribution', () => {
     // classic script. Dropping it runs the build exactly like the shell's.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_ENV'));
     execFileSync('npx', ['vite', 'build', '--sourcemap'], { cwd: web, stdio: 'pipe', env });
-  });
+  }, 60000);
 
   it('attributes each widgets-chunk module its own span and preamble', async () => {
     const dir = path.join(web, 'dist', 'ui');
