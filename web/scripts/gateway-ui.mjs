@@ -41,7 +41,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readlinkSync } fro
 import { WebSocketServer, WebSocket } from 'ws';
 import { chromium } from '@playwright/test';
 import { waitForValues } from './wait-for-values.mjs';
-import { boardIp, loadBenchBoards } from './bench-boards.mjs';
+import { boardIp, boardIpByMac, loadBenchBoards } from './bench-boards.mjs';
 
 const WEB = new URL('..', import.meta.url);
 const BRIDGE = new URL('../../bridge/', import.meta.url); // TesserUI/bridge, beside web/
@@ -72,14 +72,16 @@ if (boardsFile) {
   try { benchBoards = loadBenchBoards(boardsFile); }
   catch (e) { die(`cannot read the bench boards file ${boardsFile}: ${e.message}`); }
 }
-const benchIp = (name) => {
-  const ip = benchBoards && boardIp(benchBoards, name);
+// By name first, then by MAC: the boards file need not use these labels
+// (the hil_boards example names them DEVKIT-V3 / Gledopto).
+const benchIp = (name, mac) => {
+  const ip = benchBoards && (boardIp(benchBoards, name) ?? boardIpByMac(benchBoards, mac));
   if (!ip) die(`no usable url for ${name} in the bench boards file (${boardsFile ?? 'none given: pass --boards or set TK_BOARDS'})`);
   return ip;
 };
-const C_IP = benchIp('gledopto-c');
-const D2_IP = benchIp('devkit-2');
-const D_IP = benchIp('gledopto-d'); // over Wi-Fi (tesserkit-ce48.local); never open its port
+const C_IP = benchIp('gledopto-c', C_MAC);
+const D2_IP = benchIp('devkit-2', D2_MAC);
+const D_IP = benchIp('gledopto-d', D_MAC); // over Wi-Fi (tesserkit-ce48.local); never open its port
 const mode = arg('--mode', 'serial-nowtp');
 if (!['serial-nowtp', 'serial-udp', 'http-gateway', 'direct-peer'].includes(mode)) die('bad --mode');
 const outDir = arg('--out');

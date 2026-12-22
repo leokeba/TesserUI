@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { waitForValues } from '../scripts/wait-for-values.mjs';
-import { boardIp } from '../scripts/bench-boards.mjs';
+import { boardIp, boardIpByMac } from '../scripts/bench-boards.mjs';
 
 // gateway-ui.mjs's waitForValues (scripts/gateway-ui.mjs:292-297): "the page
 // shows values" — live state and at least one non-empty readout. Its callers
@@ -62,5 +62,26 @@ describe('gateway-ui bench boards', () => {
       ],
     };
     expect(boardIp(boards, 'devkit-2')).toBe('192.168.10.6');
+  });
+
+  // A boards file need not use gateway-ui's labels: the hil_boards example
+  // calls the boards DEVKIT-V3 / Gledopto, not gledopto-c / devkit-2.
+  // gateway-ui already knows each board's MAC (scripts/gateway-ui.mjs
+  // C_MAC/D2_MAC/D_MAC), so when the name does not match, the address
+  // must be found by MAC instead of giving up (and dying).
+  //
+  // Scenario: a boards file naming devkit-2 "DEVKIT-R1" but carrying its
+  // MAC (colon form, as in the example). boardIpByMac(boards, 'b0a732144a68')
+  // must return '192.168.10.6'.
+  it('finds a board by MAC when the boards file uses a different name', () => {
+    const boards = {
+      boards: [
+        { name: 'DEVKIT-R1', mac: 'b0:a7:32:14:4a:68', url: 'http://192.168.10.6' },
+        { name: 'Gledopto', mac: '70:4b:ca:8f:bd:e4', url: 'http://192.168.10.10' },
+      ],
+    };
+    expect(boardIpByMac(boards, 'b0a732144a68')).toBe('192.168.10.6');
+    expect(boardIpByMac(boards, 'B0:A7:32:14:4A:68')).toBe('192.168.10.6');
+    expect(boardIpByMac(boards, '00:00:00:00:00:00')).toBeUndefined();
   });
 });
