@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../src/store/store.svelte';
+import { DEFERRED_TIMEOUT_MS } from '../src/client/types';
 import { EVENTS, TOASTS, Subscriptions, commonAncestor } from '../src/store/subs';
 import type { Schema } from '../src/model/schema';
 import { FakeClient, tick } from './fake';
@@ -234,6 +235,21 @@ describe('store: actions the gateway could not confirm', () => {
     expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The action wasn't confirmed", path: '/sys/restart' }]);
     expect(store.errors).toEqual({});
     expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /sys/restart']);
+  });
+  // A deferred action (schema "deferred": true) is called with
+  // DEFERRED_TIMEOUT_MS (Action.svelte, Table.svelte): its no_answer timeout
+  // from the gateway's relay takes the same toast path as a plain action's,
+  // with no read-back get — a get on an action answers not_allowed.
+  it('toasts a deferred action wasn\'t confirmed when the gateway gives up', async () => {
+    const { client, store } = setup();
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/go') : { status: 'ok', body: null });
+    await store.call('/go', null, DEFERRED_TIMEOUT_MS);
+    // The action may have run and can't be read back (a get on an action
+    // answers not_allowed): the warn toast, worded like the write's,
+    // replaces the raw relay error, and the call is not sent again.
+    expect(store.toasts.list).toMatchObject([{ kind: 'warn', text: "The action wasn't confirmed", path: '/go' }]);
+    expect(store.errors).toEqual({});
+    expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /go']);
   });
   // Leo's decision (2026-12-19): an ok action stays as it is — this pins the
   // unchanged behaviour, with and without the toast above.
