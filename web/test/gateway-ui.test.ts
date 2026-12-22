@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { waitForValues } from '../scripts/wait-for-values.mjs';
-import { boardIp, boardIpByMac } from '../scripts/bench-boards.mjs';
+import { boardIp, boardIpByMac, loadBenchBoards } from '../scripts/bench-boards.mjs';
 
 // gateway-ui.mjs's waitForValues (scripts/gateway-ui.mjs:292-297): "the page
 // shows values" — live state and at least one non-empty readout. Its callers
@@ -83,5 +86,34 @@ describe('gateway-ui bench boards', () => {
     expect(boardIpByMac(boards, 'b0a732144a68')).toBe('192.168.10.6');
     expect(boardIpByMac(boards, 'B0:A7:32:14:4A:68')).toBe('192.168.10.6');
     expect(boardIpByMac(boards, '00:00:00:00:00:00')).toBeUndefined();
+  });
+
+  // The same check for C and D as for devkit-2, through the file the
+  // script actually reads: loadBenchBoards parses a boards file from
+  // disk, and every board gateway-ui samples resolves from it. gledopto-d
+  // is listed by hostname (tesserkit-ce48.local), as the script's old
+  // D_IP comment noted, so its url need not be an IP.
+  //
+  // Scenario: a boards file on disk listing gledopto-c at 192.168.10.10,
+  // devkit-2 at 192.168.10.6 and gledopto-d at tesserkit-ce48.local.
+  // Each boardIp lookup must return that host, and an unlisted board
+  // must return undefined (the script dies, rather than sampling a
+  // stale constant).
+  it('resolves all three boards from a boards file on disk', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bench-boards-'));
+    const file = join(dir, 'tk_boards.json');
+    writeFileSync(file, JSON.stringify({
+      boards: [
+        { name: 'gledopto-c', url: 'http://192.168.10.10' },
+        { name: 'devkit-2', url: 'http://192.168.10.6' },
+        { name: 'gledopto-d', url: 'http://tesserkit-ce48.local' },
+      ],
+    }));
+    const boards = loadBenchBoards(file);
+    rmSync(dir, { recursive: true, force: true });
+    expect(boardIp(boards, 'gledopto-c')).toBe('192.168.10.10');
+    expect(boardIp(boards, 'devkit-2')).toBe('192.168.10.6');
+    expect(boardIp(boards, 'gledopto-d')).toBe('tesserkit-ce48.local');
+    expect(boardIp(boards, 'soleil')).toBeUndefined();
   });
 });
