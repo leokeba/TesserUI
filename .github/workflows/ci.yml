@@ -3,6 +3,12 @@ name: CI
 on:
   push:
   pull_request:
+  # Nightly, off the hour (as the siblings' fuzz-nightly), and on demand:
+  # the full ESP-IDF matrix (below), with the publishing jobs still
+  # push-only on main, so a schedule or a dispatch never releases.
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
 
 # The siblings (TesserAPI, NowTP, TesserKIT's release workflow) are the
 # commits deps.lock pins, never their main: scripts/pin.sh moves them.
@@ -70,7 +76,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        idf: [release-v5.1, release-v5.4, release-v5.5, latest]
+        # The oldest and the newest on every push and pull request, all
+        # four nightly and on manual dispatch, the steps written once.
+        # && returns its right side when the left side holds, so the
+        # full list wins on schedule/dispatch and the || falls back to
+        # the two versions on push/pull_request.
+        idf: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["release-v5.1", "release-v5.4", "release-v5.5", "latest"]') || fromJSON('["release-v5.1", "latest"]') }}
         target: [esp32, esp32c3]
     steps:
       - uses: actions/checkout@v5
