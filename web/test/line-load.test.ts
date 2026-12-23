@@ -30,7 +30,8 @@ Object.defineProperty(Memory.prototype, 'full', { enumerable: false, writable: t
 // is broken; with `every`, all of them. The first whoami reply is broken
 // too, once, so a retry can learn the level from the second one. With
 // `everyWhoami`, every whoami reply is broken, so the retries run out.
-function fakePort(every = false, everyWhoami = false) {
+// `whoamiStatus` answers the whoami reply with that status instead of ok.
+function fakePort(every = false, everyWhoami = false, whoamiStatus = 'ok') {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   let device!: ReadableStreamDefaultController<Uint8Array>;
@@ -41,8 +42,8 @@ function fakePort(every = false, everyWhoami = false) {
     const cut = 24;
     device.enqueue(enc.encode(`${text.slice(0, cut)}\nW (3551) wifi: Password length matches the expected length, but it is not a valid password.\n${text.slice(cut)}\n`));
   };
-  const reply = (id: number, body: unknown, breakOnce = false) => {
-    const text = JSON.stringify({ id, status: 'ok', body });
+  const reply = (id: number, body: unknown, breakOnce = false, status = 'ok') => {
+    const text = JSON.stringify({ id, status, body });
     if (body && typeof body === 'object' && 'children' in body && (every || firstSchema)) {
       firstSchema = false;
       brokenReply(text);
@@ -71,7 +72,7 @@ function fakePort(every = false, everyWhoami = false) {
             const whoami = { type: 'action', ui: { auth: 'whoami' } };
             const auth = { type: 'object', children: { whoami } };
             reply(request.id, request.path === '/' ? { type: 'object', id: 'dev', children: { sys: { type: 'object', children: { auth } } } } : request.path === '/sys' ? { type: 'object', children: { auth } } : request.path === '/sys/auth' ? auth : { type: 'object', children: {} });
-          } else if (request.op === 'set' && request.path === '/sys/auth/whoami') reply(request.id, { access: 'admin' }, true);
+          } else if (request.op === 'set' && request.path === '/sys/auth/whoami') reply(request.id, { access: 'admin' }, whoamiStatus === 'ok', whoamiStatus);
           else reply(request.id, null);
         },
       });
@@ -161,6 +162,31 @@ describe('loading over a line (DESIGN §9.2)', () => {
     });
     expect(s.loaded).toBe(true);
     expect(whoamiRequests).toHaveLength(5);
+    expect(s.level).toBeNull();
+    s.close();
+  });
+
+  it('asks whoami once when its reply is not a timeout', async () => {
+    // Scenario: the whoami reply is intact but unauthorized, not a
+    // timeout. Retrying would not learn a level, so the page must ask
+    // once and load with the level unknown.
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://node.local/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const f = fakePort(false, false, 'unauthorized');
+    const s = new Session({ api: 'http://node.local/api', ws: null, transport: 'serial' });
+    s.useSerial(f.port as unknown as SerialPort);
+    await vi.advanceTimersByTimeAsync(40000);
+    const whoamiRequests = f.written.filter((text) => {
+      try {
+        const r = JSON.parse(text) as { op?: string; path?: string };
+        return r.op === 'set' && r.path === '/sys/auth/whoami';
+      } catch {
+        return false;
+      }
+    });
+    expect(s.loaded).toBe(true);
+    expect(whoamiRequests).toHaveLength(1);
     expect(s.level).toBeNull();
     s.close();
   });
