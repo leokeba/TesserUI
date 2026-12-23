@@ -3,11 +3,11 @@ name: CI
 on:
   push:
   pull_request:
-  # Nightly, off the hour (as the siblings' fuzz-nightly), and on demand:
-  # the full ESP-IDF matrix (below), with the publishing jobs still
+  # Nightly at 03:47 UTC, not on the siblings' fuzz-nightly (04:23), and on
+  # demand: the full ESP-IDF matrix (below), with the publishing jobs still
   # push-only on main, so a schedule or a dispatch never releases.
   schedule:
-    - cron: "23 4 * * *"
+    - cron: "47 3 * * *"
   workflow_dispatch:
 
 # The siblings (TesserAPI, NowTP, TesserKIT's release workflow) are the
