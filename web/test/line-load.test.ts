@@ -28,8 +28,9 @@ Object.defineProperty(Memory.prototype, 'full', { enumerable: false, writable: t
 // truncated first line, a log line, and the rest on a third line; the
 // request ends at its truncated line. By default only the first such reply
 // is broken; with `every`, all of them. The first whoami reply is broken
-// too, once, so a retry can learn the level from the second one.
-function fakePort(every = false) {
+// too, once, so a retry can learn the level from the second one. With
+// `everyWhoami`, every whoami reply is broken, so the retries run out.
+function fakePort(every = false, everyWhoami = false) {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   let device!: ReadableStreamDefaultController<Uint8Array>;
@@ -47,7 +48,7 @@ function fakePort(every = false) {
       brokenReply(text);
       return;
     }
-    if (breakOnce && firstWhoami) {
+    if (breakOnce && (everyWhoami || firstWhoami)) {
       firstWhoami = false;
       brokenReply(text);
       return;
@@ -135,6 +136,32 @@ describe('loading over a line (DESIGN §9.2)', () => {
     expect(s.loaded).toBe(true);
     expect(whoamiRequests).toHaveLength(2);
     expect(s.level).toBe('admin');
+    s.close();
+  });
+
+  it('leaves the level unknown after a bounded number of broken whoami replies', async () => {
+    // Scenario: every set /sys/auth/whoami reply is split by a UART log
+    // line, so each one ends as a timeout. The page must ask again only a
+    // few times, then load with the level still unknown instead of asking
+    // forever.
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://node.local/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const f = fakePort(false, true);
+    const s = new Session({ api: 'http://node.local/api', ws: null, transport: 'serial' });
+    s.useSerial(f.port as unknown as SerialPort);
+    await vi.advanceTimersByTimeAsync(40000);
+    const whoamiRequests = f.written.filter((text) => {
+      try {
+        const r = JSON.parse(text) as { op?: string; path?: string };
+        return r.op === 'set' && r.path === '/sys/auth/whoami';
+      } catch {
+        return false;
+      }
+    });
+    expect(s.loaded).toBe(true);
+    expect(whoamiRequests).toHaveLength(5);
+    expect(s.level).toBeNull();
     s.close();
   });
 
