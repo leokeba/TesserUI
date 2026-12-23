@@ -540,8 +540,20 @@ export class Session extends Schemas {
   private async whoami() {
     this.level = null;
     if (!this.whoamiPath) return;
-    const r = await this.client.request({ op: 'set', path: this.whoamiPath, body: null });
-    if (r.status === 'ok') this.level = asLevel(isObject(r.body) ? r.body.access : r.body);
+    // A `set`, so `ask()`'s no-retry rule for writes would leave it alone,
+    // but whoami is a read-only report: a reply lost on a line link (a
+    // log line splitting it) is a timeout, and asking again learns the
+    // level instead of leaving it unknown until the next load. Only a
+    // timeout is asked again, and only a few times, with short backoff.
+    for (let attempt = 0; ; attempt++) {
+      const r = await this.client.request({ op: 'set', path: this.whoamiPath, body: null });
+      if (r.status === 'ok') {
+        this.level = asLevel(isObject(r.body) ? r.body.access : r.body);
+        return;
+      }
+      if (attempt === 4 || r.status !== 'timeout') return;
+      await new Promise((done) => setTimeout(done, 200 * (attempt + 1)));
+    }
   }
 
   // In a launcher's workspace, the connection holding the events

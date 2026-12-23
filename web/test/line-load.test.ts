@@ -27,19 +27,29 @@ Object.defineProperty(Memory.prototype, 'full', { enumerable: false, writable: t
 // logged warnings on UART0 every few seconds: the reply arrives as a
 // truncated first line, a log line, and the rest on a third line; the
 // request ends at its truncated line. By default only the first such reply
-// is broken; with `every`, all of them.
+// is broken; with `every`, all of them. The first whoami reply is broken
+// too, once, so a retry can learn the level from the second one.
 function fakePort(every = false) {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   let device!: ReadableStreamDefaultController<Uint8Array>;
   const written: string[] = [];
   let firstSchema = true;
-  const reply = (id: number, body: unknown) => {
+  let firstWhoami = true;
+  const brokenReply = (text: string) => {
+    const cut = 24;
+    device.enqueue(enc.encode(`${text.slice(0, cut)}\nW (3551) wifi: Password length matches the expected length, but it is not a valid password.\n${text.slice(cut)}\n`));
+  };
+  const reply = (id: number, body: unknown, breakOnce = false) => {
     const text = JSON.stringify({ id, status: 'ok', body });
     if (body && typeof body === 'object' && 'children' in body && (every || firstSchema)) {
       firstSchema = false;
-      const cut = 24;
-      device.enqueue(enc.encode(`${text.slice(0, cut)}\nW (3551) wifi: Password length matches the expected length, but it is not a valid password.\n${text.slice(cut)}\n`));
+      brokenReply(text);
+      return;
+    }
+    if (breakOnce && firstWhoami) {
+      firstWhoami = false;
+      brokenReply(text);
       return;
     }
     device.enqueue(enc.encode(text + '\n'));
@@ -54,9 +64,13 @@ function fakePort(every = false) {
           const text = dec.decode(chunk);
           written.push(text);
           if (!text.startsWith('{"id":')) return;
-          const request = JSON.parse(text) as { id: number; view?: string; path?: string; depth?: number };
+          const request = JSON.parse(text) as { id: number; op?: string; view?: string; path?: string; depth?: number };
           if (request.view === 'info') reply(request.id, { protocol: 2, hash: 'h1', id: 'dev' });
-          else if (request.view === 'schema' && request.path === '/') reply(request.id, { type: 'object', id: 'dev', children: {} });
+          else if (request.view === 'schema') {
+            const whoami = { type: 'action', ui: { auth: 'whoami' } };
+            const auth = { type: 'object', children: { whoami } };
+            reply(request.id, request.path === '/' ? { type: 'object', id: 'dev', children: { sys: { type: 'object', children: { auth } } } } : request.path === '/sys' ? { type: 'object', children: { auth } } : request.path === '/sys/auth' ? auth : { type: 'object', children: {} });
+          } else if (request.op === 'set' && request.path === '/sys/auth/whoami') reply(request.id, { access: 'admin' }, true);
           else reply(request.id, null);
         },
       });
@@ -95,6 +109,32 @@ describe('loading over a line (DESIGN §9.2)', () => {
     });
     expect(schemaReads.length).toBeGreaterThanOrEqual(2);
     expect(s.loaded).toBe(true);
+    s.close();
+  });
+
+  it('learns the level when a log line breaks the first whoami reply', async () => {
+    // Scenario: the first set /sys/auth/whoami reply is split by a UART
+    // log line, so it ends as a timeout. The page must ask whoami again
+    // and learn the level from the second reply, instead of leaving the
+    // level unknown until the next load.
+    vi.useFakeTimers();
+    vi.stubGlobal('location', new URL('http://node.local/'));
+    vi.stubGlobal('localStorage', new Memory());
+    const f = fakePort();
+    const s = new Session({ api: 'http://node.local/api', ws: null, transport: 'serial' });
+    s.useSerial(f.port as unknown as SerialPort);
+    await vi.advanceTimersByTimeAsync(40000);
+    const whoamiRequests = f.written.filter((text) => {
+      try {
+        const r = JSON.parse(text) as { op?: string; path?: string };
+        return r.op === 'set' && r.path === '/sys/auth/whoami';
+      } catch {
+        return false;
+      }
+    });
+    expect(s.loaded).toBe(true);
+    expect(whoamiRequests).toHaveLength(2);
+    expect(s.level).toBe('admin');
     s.close();
   });
 
