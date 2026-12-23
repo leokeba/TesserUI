@@ -620,6 +620,29 @@ describe('session: events (DESIGN §7.8)', () => {
     s.close();
   });
 
+  // Scenario: the node sends {"op":"evicted","path":"/lamp","as":"user"}
+  // as a frame (the victim was made at a ceiling); the session must hand it
+  // to the subscriptions, so /lamp polls instead of staying frozen.
+  it('polls an evicted path fed as a frame, with its "as" ceiling', async () => {
+    const { Session } = await import('../src/store/session.svelte');
+    const { schemaAt } = await import('../src/model/schema');
+    const client = new FakeClient();
+    client.answer = (r) => {
+      if (r.view === 'schema') return { status: 'ok', body: cut(r.path === '/' ? tree : schemaAt(tree, r.path)!, r.depth ?? 99) };
+      return { status: 'ok', body: r.op === 'unsub' ? 1 : null };
+    };
+    const s = new Session({ api: '/api', ws: '/ws', transport: 'ws' });
+    (s as unknown as { use(c: FakeClient): void }).use(client);
+    await s.ensure('/', 2);
+    s.subs.want([{ path: '/lamp' }]);
+    await tick();
+    client.sent = [];
+    client.push({ op: 'evicted', path: '/lamp', as: 'user', body: undefined });
+    await tick();
+    expect(client.sent.filter((r) => r.op === 'get' && r.path === '/lamp')).toHaveLength(1);
+    s.close();
+  });
+
   it("are one subscription per device in a launcher's workspace (DESIGN §9.7.2)", async () => {
     const { Session } = await import('../src/store/session.svelte');
     const { schemaAt } = await import('../src/model/schema');
@@ -839,6 +862,23 @@ describe('a node under load (DESIGN §7.3)', () => {
     client.sent = [];
     await vi.advanceTimersByTimeAsync(2000);
     expect(gets(client)).toBe(0);
+    subs.stop();
+  });
+
+  // Scenario: an evicted frame for a path the page does not watch (or
+  // watches only by poll) must not start polling or re-subscribing it.
+  it('ignores an evicted frame for a path it does not subscribe', async () => {
+    vi.useFakeTimers();
+    const { client, store } = setup();
+    client.answer = (r) => ({ status: 'ok', body: r.op === 'get' ? {} : null });
+    const subs = new Subscriptions(() => client, store);
+    subs.want([{ path: '/a' }]);
+    await vi.advanceTimersByTimeAsync(0);
+    client.sent = [];
+    subs.evicted('/b');
+    subs.evicted('/b', 'user');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(client.sent.filter((r) => r.path === '/b')).toEqual([]);
     subs.stop();
   });
 });
