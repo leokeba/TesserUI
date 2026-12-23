@@ -558,6 +558,10 @@ export class Session extends Schemas {
   }
 
   private notify(n: Notification) {
+    if (n.op === 'evicted') {
+      this.subs.evicted(n.path, n.as);
+      return;
+    }
     if (n.op === 'event') {
       // Not those a subscription of its own brings.
       for (const s of this.relay) if (!s.subs.covers(n.path, true)) s.event(n);

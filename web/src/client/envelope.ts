@@ -166,7 +166,7 @@ export class EnvelopeClient implements Client {
     // every TesserAPI reply does: a line that only looks like one is ignored.
     if (typeof msg.id === 'number' && typeof msg.status === 'string' && 'body' in msg) {
       this.settle(msg.id, { status: msg.status, body: msg.body });
-    } else if ((msg.op === 'change' || msg.op === 'event') && typeof msg.path === 'string') {
+    } else if ((msg.op === 'change' || msg.op === 'event' || msg.op === 'evicted') && typeof msg.path === 'string') {
       const n = msg as unknown as Notification;
       for (const fn of this.notify) fn(n);
     }

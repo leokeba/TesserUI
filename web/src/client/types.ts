@@ -46,10 +46,12 @@ export interface ErrorBody {
 }
 
 export interface Notification {
-  op: 'change' | 'event';
+  op: 'change' | 'event' | 'evicted';
   path: string;
   body: unknown;
   overflow?: boolean;
+  // The ceiling the evicted subscription was made at (TesserAPI §11).
+  as?: string;
 }
 
 export type ConnState = 'connecting' | 'open' | 'down';

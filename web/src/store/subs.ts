@@ -175,6 +175,29 @@ export class Subscriptions {
     for (const a of this.active.values()) if (isUnder(path, a.spec.path)) this.read(a.spec);
   }
 
+  // A subscription taken at the cap by an events-only one (TesserAPI §11):
+  // the node no longer holds it, so poll until a slot frees, then the retry
+  // loop subscribes it again, as for a busy refusal. `as` is the ceiling the
+  // victim was made at; local specs carry none, so it matches by path only.
+  evicted(path: string, as?: string) {
+    void as;
+    if (this.asleep) return;
+    let taken = false;
+    for (const a of this.active.values()) {
+      if (a.spec.path !== path || a.mode !== 'sub' || a.failed) continue;
+      taken = true;
+      a.taken = false;
+      a.mode = 'poll';
+      a.failed = true;
+      a.next = Date.now() + RETRY_MS * 2 ** Math.min(a.tries++, 5);
+      this.poll(a);
+    }
+    if (taken) {
+      this.schedule();
+      this.widen();
+    }
+  }
+
   // Whether the page watches `path`: its events are shown there. Or, with
   // `subscribed`, whether a subscription brings them.
   covers(path: string, subscribed = false): boolean {

@@ -168,7 +168,7 @@ export class HttpClient implements Client {
           } catch {
             continue;
           }
-          if (isObject(msg) && (msg.op === 'change' || msg.op === 'event') && typeof msg.path === 'string') {
+          if (isObject(msg) && (msg.op === 'change' || msg.op === 'event' || msg.op === 'evicted') && typeof msg.path === 'string') {
             for (const fn of this.notify) fn(msg as unknown as Notification);
           }
         }

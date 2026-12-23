@@ -813,6 +813,34 @@ describe('a node under load (DESIGN §7.3)', () => {
     expect(client.sent.filter((r) => r.op !== 'sub' || r === TOASTS)).toEqual([]);
     subs.stop();
   });
+
+  // Scenario: /a is subscribed, then the node takes an events-only
+  // subscription at its cap and sends {"op":"evicted","path":"/a"}: the
+  // subscription is gone, so /a must poll instead of staying frozen, and
+  // re-subscribe once a slot frees (mirroring the busy-limit retry above).
+  it('polls an evicted path and re-subscribes once a slot frees', async () => {
+    vi.useFakeTimers();
+    const { client, store } = setup();
+    client.answer = (r) => ({ status: 'ok', body: r.op === 'get' ? {} : null });
+    const subs = new Subscriptions(() => client, store);
+    subs.want([{ path: '/a' }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.sent.filter((r) => r.op === 'sub' && r.path === '/a')).toHaveLength(1);
+    client.sent = [];
+    subs.evicted('/a');
+    await vi.advanceTimersByTimeAsync(1000);
+    // Polling, not frozen: and no unsub, the node already took it.
+    expect(gets(client)).toBeGreaterThan(0);
+    expect(client.sent.filter((r) => r.op === 'unsub' && r.path === '/a')).toEqual([]);
+    client.sent = [];
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(client.sent.filter((r) => r.op === 'sub' && r.path === '/a')).toHaveLength(1);
+    // Subscribed again: no more polls.
+    client.sent = [];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(gets(client)).toBe(0);
+    subs.stop();
+  });
 });
 
 describe('apply to all, while dragging (DESIGN §6.6)', () => {
