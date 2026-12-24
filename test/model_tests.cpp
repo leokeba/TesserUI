@@ -280,6 +280,17 @@ TEST(model_humanize) {
     CHECK_EQ(humanize(""), "");
 }
 
+// isUnder: a path is under a base when it is the base itself, is below it
+// at a '/' boundary, or the base is the root; a shared name prefix is not
+// enough ("/lampx" is not under "/lamp", and "/lam" is not under "/lamp").
+TEST(model_isunder) {
+    CHECK(isUnder("/lamp/on", "/lamp"));
+    CHECK(isUnder("/lamp", "/lamp"));
+    CHECK(isUnder("/x", "/"));
+    CHECK(!isUnder("/lampx", "/lamp"));
+    CHECK(!isUnder("/lam", "/lamp"));
+}
+
 TEST(model_decimals) {
     CHECK_EQ(decimalsOf(0.01), 2);
     CHECK_EQ(decimalsOf(5), 0);
