@@ -485,7 +485,8 @@ export class Session extends Schemas {
       return;
     }
     const r = await retry(() => this.client.request({ op: 'get', path: joinPath(node, '_ui') }), (r, attempt) => (r.status === 'busy' || r.status === 'timeout') && 500 * 2 ** attempt);
-    this.views[node] = r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages) ? relocate(r.body.pages as unknown as ViewPage[], node) : [];
+    if (r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages)) this.views[node] = relocate(r.body.pages as unknown as ViewPage[], node);
+    else this.views[node] = [];
   }
 
   // A node's label: its own, else its name (DESIGN.md §6.5).
