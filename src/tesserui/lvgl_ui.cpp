@@ -1280,21 +1280,27 @@ void LvglUi::eventNotified(const std::string& path, JsonVariantConst body) {
 
 // ---- Data --------------------------------------------------------------------
 
-void LvglUi::subscribe() {
+tesser::Query LvglUi::pageQuery(std::string& path) const {
     tesser::Query q;
     q.depth = page_.depth < 0 ? tesser::Query::kUnlimited : page_.depth;
     if (page_.hasKeys) q.keys = page_.keys;
-    q.interval = kThrottleMs;
-    q.events = false;  // the events subscription's
     const std::string& list = route_.empty() ? empty_ : route_.back().list;
     if (!list.empty()) {
         // An element: its list, whole (subscriptions below a list are refused).
         q.depth = tesser::Query::kUnlimited;
         q.keys = std::string_view();
     }
+    path = list.empty() ? page_.path : list;
+    return q;
+}
+
+void LvglUi::subscribe() {
+    std::string path;
+    tesser::Query q = pageQuery(path);
+    q.interval = kThrottleMs;
+    q.events = false;  // the events subscription's
     std::weak_ptr<int> alive = alive_;
     uint32_t gen = gen_;
-    std::string path = list.empty() ? page_.path : list;
     subscribed_ = path;
     bool sent = client_.subscribe(
         path,
@@ -1331,18 +1337,12 @@ void LvglUi::subscribe() {
 
 void LvglUi::poll() {
     if (polling_) return;  // one read at a time
-    tesser::Query q;
-    q.depth = page_.depth < 0 ? tesser::Query::kUnlimited : page_.depth;
-    if (page_.hasKeys) q.keys = page_.keys;
-    const std::string& list = route_.empty() ? empty_ : route_.back().list;
-    if (!list.empty()) {
-        q.depth = tesser::Query::kUnlimited;
-        q.keys = std::string_view();
-    }
+    std::string path;
+    tesser::Query q = pageQuery(path);
     std::weak_ptr<int> alive = alive_;
     uint32_t gen = gen_;
     polling_ = client_.get(
-        list.empty() ? page_.path : list,
+        path,
         [this, alive, gen](Status s, JsonVariantConst body) {
             if (alive.expired()) return;
             if (gen != gen_) return;

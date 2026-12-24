@@ -175,6 +175,9 @@ private:
     static bool same(const std::vector<model::MenuEntry>& a, const std::vector<model::MenuEntry>& b);
     void message(const char* text, bool retry);
     void setTitle(const std::string& title);
+    // The query for the current page, and its path (an element's list, whole,
+    // instead of the page's own path): the shared part of subscribe() and poll().
+    tesser::Query pageQuery(std::string& path) const;
     void subscribe();
     void poll();
     void unsubscribe();
