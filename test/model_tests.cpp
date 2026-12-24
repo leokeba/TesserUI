@@ -291,6 +291,26 @@ TEST(model_isunder) {
     CHECK(!isUnder("/lam", "/lamp"));
 }
 
+// buildMenu: a ui.page object's sub-entries inherit the page's access.
+// A child object with no access of its own under an "access":"admin"
+// page must still carry Access::Admin.
+TEST(model_menu_inherits_access) {
+    JsonDocument d;
+    JsonObject admin = d["children"].to<JsonObject>()["admin"].to<JsonObject>();
+    admin["type"] = "object";
+    admin["access"] = "admin";
+    admin["ui"]["page"] = true;
+    JsonObject settings = admin["children"].to<JsonObject>()["settings"].to<JsonObject>();
+    settings["type"] = "object";
+    settings["children"].to<JsonObject>()["mode"]["type"] = "string";
+    std::vector<MenuEntry> menu = buildMenu(d.as<JsonObjectConst>(), "/");
+    CHECK_EQ(menu.size(), size_t(1));
+    CHECK_EQ(menu[0].path, "/admin");
+    CHECK_EQ(menu[0].children.size(), size_t(1));
+    CHECK_EQ(menu[0].children[0].path, "/admin/settings");
+    CHECK_EQ(menu[0].children[0].access, Access::Admin);
+}
+
 TEST(model_decimals) {
     CHECK_EQ(decimalsOf(0.01), 2);
     CHECK_EQ(decimalsOf(5), 0);
