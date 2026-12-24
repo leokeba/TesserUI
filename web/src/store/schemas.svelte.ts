@@ -4,6 +4,7 @@
 // Session builds on it with the connection that reads it.
 
 import { parse, stringify } from '../client/json';
+import { retry } from '../client/retry';
 import { lowMemory, reason, type Client, type Reply, type Request } from '../client/types';
 import { isCut, joinPath, mergeSchema, parentPath, remoteOf, schemaAt, segments, type Schema } from '../model/schema';
 import type { Store } from './store.svelte';
@@ -136,8 +137,7 @@ export abstract class Schemas {
   // they do when the node has no memory for the reply (TesserAPI dba7c1f),
   // longer, unless `split`: the caller asks for less instead.
   async ask(r: Request, split = false): Promise<Reply> {
-    for (let attempt = 0; ; attempt++) {
-      const reply = await this.client.request(r);
+    return retry(() => this.client.request(r), (reply, attempt) => {
       const memory = !split && lowMemory(reply);
       const pendingLimit = reply.status === 'busy' && reason(reply) === 'pending_limit';
       // A read the node or the gateway refuses for now — busy (the path
@@ -149,9 +149,8 @@ export abstract class Schemas {
       // while splitting is not either: the caller asks for less instead
       // (read()'s depth-1 path).
       const transient = r.op === 'get' && (reply.status === 'busy' || reply.status === 'timeout') && !(split && (lowMemory(reply) || broken(reply)));
-      if (!(pendingLimit || memory || transient) || attempt === 4) return reply;
-      await new Promise((done) => setTimeout(done, memory ? 500 * 2 ** attempt : 200 * (attempt + 1)));
-    }
+      return (pendingLimit || memory || transient) && (memory ? 500 * 2 ** attempt : 200 * (attempt + 1));
+    });
   }
 
   // Fetches the schema at `path`: from the local cache while its node's hash
