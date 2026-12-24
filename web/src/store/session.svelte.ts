@@ -536,15 +536,9 @@ export class Session extends Schemas {
     // log line splitting it) is a timeout, and asking again learns the
     // level instead of leaving it unknown until the next load. Only a
     // timeout is asked again, and only a few times, with short backoff.
-    for (let attempt = 0; ; attempt++) {
-      const r = await this.client.request({ op: 'set', path: this.whoamiPath, body: null });
-      if (r.status === 'ok') {
-        this.level = asLevel(isObject(r.body) ? r.body.access : r.body);
-        return;
-      }
-      if (attempt === 4 || r.status !== 'timeout') return;
-      await new Promise((done) => setTimeout(done, 200 * (attempt + 1)));
-    }
+    const path = this.whoamiPath;
+    const r = await retry(() => this.client.request({ op: 'set', path, body: null }), (r, attempt) => r.status === 'timeout' && 200 * (attempt + 1));
+    if (r.status === 'ok') this.level = asLevel(isObject(r.body) ? r.body.access : r.body);
   }
 
   // In a launcher's workspace, the connection holding the events
