@@ -397,11 +397,13 @@ export class Session extends Schemas {
       return (!!r && r.status !== 'timeout' && r.status !== 'disconnected') || (again && r?.status === 'timeout' && answers(false));
     };
     const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-    for (const wait of [1000, 2500]) {
-      await sleep(wait);
+    // TesserKIT goes down 2 s after its reply, and a line's node answers again
+    // a second later: hence the look at 2.5 s.
+    for (let look = 0; ; look++) {
+      if (look === 3) return;
+      await sleep([1000, 1500, 1000][look]);
       if (at !== this.watching || this.restarting) return;
       if (!(await answers()) && at === this.watching) break;
-      if (wait === 2500) return;
     }
     this.restarting = true;
     if (this.kind === 'ws') return void (this.client.close(), this.client.connect());

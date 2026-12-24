@@ -106,6 +106,26 @@ describe.each([1, 2])('reconnection, protocol %i (DESIGN §7.5)', (protocol) => 
     expect(s.store.values).toEqual({ lamp: true, old: 4 });
   });
 
+  it('notices a node down only from 2 to 3 s after the action (DESIGN §6.7)', async () => {
+    const { s, client } = node();
+    client.state('open');
+    await settle();
+    const answer = client.answer!;
+    let down = false;
+    client.answer = (r) => (down ? { status: 'timeout', body: null } : answer(r));
+    client.close = () => client.state('down');
+    client.connect = () => {};
+    vi.useFakeTimers();
+    s.watchNode();
+    await vi.advanceTimersByTimeAsync(2000);
+    down = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    down = false;
+    await vi.advanceTimersByTimeAsync(1500);
+    vi.useRealTimers();
+    expect(s.restarting).toBe(true);
+  });
+
   it('renews the subscriptions when the node is the same', async () => {
     const { s, client } = node();
     client.state('open');
