@@ -70,12 +70,12 @@ export async function attribute(code, map, buf) {
   // .svelte module heads: the wrapper marks each; its `var NAME=` opens the head.
   const heads = [];
   {
-    const re = /\/\* @__PURE__ \*\/ \w+\(\{default:/g;
+    const re = /\/\* @__PURE__ \*\/ [\w$]+\(\{default:/g;
     let m;
     while ((m = re.exec(code))) {
       const headStart = code.lastIndexOf('var ', m.index);
       const between = code.slice(headStart, m.index);
-      if (!/^var \w+=$/.test(between)) throw new Error(`attribute: head not clean at ${m.index}: ${JSON.stringify(between)}`);
+      if (!/^var [\w$]+=$/.test(between)) throw new Error(`attribute: head not clean at ${m.index}: ${JSON.stringify(between)}`);
       const src = segs.find((s) => s.col >= m.index)?.src;
       if (src === undefined) throw new Error(`attribute: no mapping after head at ${m.index}`);
       heads.push({ headStart, src, name: between.slice(4, -1) });
