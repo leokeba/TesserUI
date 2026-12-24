@@ -4,6 +4,7 @@
 // storage.ts.
 
 import { EnvelopeClient, webSocketLink, type Link } from '../client/envelope';
+import { retry } from '../client/retry';
 import { HttpClient } from '../client/http';
 import { isObject, stringify } from '../client/json';
 import type { BluetoothDeviceLike, SerialPortLike } from '../client/lines';
@@ -483,18 +484,8 @@ export class Session extends Schemas {
       this.views[node] = [];
       return;
     }
-    for (let attempt = 0; ; attempt++) {
-      const r = await this.client.request({ op: 'get', path: joinPath(node, '_ui') });
-      if (r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages)) {
-        this.views[node] = relocate(r.body.pages as unknown as ViewPage[], node);
-        return;
-      }
-      if (attempt === 4 || (r.status !== 'busy' && r.status !== 'timeout')) {
-        this.views[node] = [];
-        return;
-      }
-      await new Promise((done) => setTimeout(done, 500 * 2 ** attempt));
-    }
+    const r = await retry(() => this.client.request({ op: 'get', path: joinPath(node, '_ui') }), (r, attempt) => (r.status === 'busy' || r.status === 'timeout') && 500 * 2 ** attempt);
+    this.views[node] = r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages) ? relocate(r.body.pages as unknown as ViewPage[], node) : [];
   }
 
   // A node's label: its own, else its name (DESIGN.md §6.5).
