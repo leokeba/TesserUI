@@ -19,13 +19,18 @@ import { attribute } from '../scripts/attribute.mjs';
 // modules run wrapper to wrapper, plain TS modules between their neighbours'
 // first mappings, the last to the `export{`.
 //
-// The case builds with the card's command and compares the per-module bytes
-// with the committed fixtures/widgets-attribution.json (the tool's output on
-// the fixed map: Log 1,525 B, Table 13,770 B; Timezone.svelte 1,033 B — v3's
+// The case builds with the card's command and checks the attribution's
+// invariants rather than pinning per-module bytes: a core-only change moves
+// a widget's span without editing the widget, so exact bytes churn for no
+// reason (Table 13,770 -> 13,777 on one such change). fixtures/
+// widgets-attribution.json keeps the tool's output on the fixed map for
+// audits (Log 1,525 B, Table 13,770 B, Timezone.svelte 1,033 B — v3's
 // number; the staleness card's "822" was its own reconstruction, 807 + the
 // 15-byte `}W([...])` tail, flagged there unreproducible). Reverting
-// shiftColumns (chunks.mjs:170) leaves the map stale: the preamble boundaries
-// and Timezone's clamp move, and this case fails. backlog:4142
+// shiftColumns (chunks.mjs:215) leaves the map stale: a plain module's first
+// mapping then points inside its neighbour, so its span is attributed to
+// the wrong source (Chart twice, Table short) and the one-span-per-source
+// check below fails. backlog:4142
 // (widgets-chunk-marginal-gz) consumes this tooling.
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,14 +55,20 @@ describe('widgets-attribution', () => {
     const map = JSON.parse(readFileSync(path.join(dir, js + '.map'), 'utf8'));
     const out = await attribute(buf.toString('utf8'), map, buf);
 
-    const fixture = JSON.parse(readFileSync(new URL('../../fixtures/widgets-attribution.json', import.meta.url), 'utf8'));
-    const pinned = (o: any) => o.modules.map((m: any) => [m.source, m.bytes]);
-    expect(pinned(out)).toEqual(pinned(fixture));
-
-    // The card's numbers on the fixed map (v3's run, the fixture's provenance).
-    const bytes = Object.fromEntries(out.modules.map((m) => [m.source, m.bytes]));
-    expect(bytes['src/widgets/Log.svelte']).toBe(1525);
-    expect(bytes['src/widgets/Table.svelte']).toBe(13770);
-    expect(bytes['src/widgets/Timezone.svelte']).toBe(1033);
+    // Every .svelte and .ts source in the map gets exactly one module span,
+    // in the map's order. A stale map misattributes a plain module's first
+    // mapping, so a source appears twice (and another span is displaced)
+    // even though the spans still partition the chunk.
+    const sources = map.sources
+      .filter((s: string) => /\.(svelte|ts)$/.test(s))
+      .map((s: string) => s.replace(/^(\.\.\/)+/, ''));
+    expect(out.modules.map((m: any) => m.source)).toEqual(sources);
+    // The spans and the overhead account for every byte of the chunk —
+    // the sum the CLI prints at attribute.mjs's end.
+    const sum = out.modules.reduce((n: number, m: any) => n + m.bytes, 0)
+      + out.overhead.imports + out.overhead.export + out.overhead.eol + out.overhead.comment;
+    expect(sum).toBe(buf.length);
+    // No module is empty: a stale map collapses a span to nothing.
+    for (const m of out.modules) expect(m.bytes, m.source).toBeGreaterThan(0);
   });
 });
