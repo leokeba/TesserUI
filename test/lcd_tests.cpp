@@ -645,6 +645,89 @@ TEST(lcd_indexed_list) {
     }
 }
 
+namespace {
+
+struct Account {
+    std::string name;
+    std::string password;
+};
+void describe(tesser::Object& o, Account& a) {
+    o.value("name", a.name);
+    o.value("password", a.password).secret();
+}
+
+// An indexed (not keyed) list of accounts, each with a secret password.
+struct Accounts {
+    tesser::Api api;
+    std::vector<Account> accounts{{"Alice", "pw-alice"}, {"Bob", "pw-bob"}, {"Carol", "pw-carol"}};
+    Accounts() { api.list("accounts", accounts).maxSize(4); }
+};
+
+// A LocalClient that keeps the body of every Set, so a case can check what
+// a write actually said, not only what the node ended up holding.
+struct SetRecorder : tesser::LocalClient {
+    using LocalClient::LocalClient;
+    std::vector<std::pair<std::string, std::string>> sets;  // path, body
+    bool request(tesser::Op op, std::string_view path, std::string_view body, ResponseHandler done,
+                 const tesser::Query& query) override {
+        if (op == tesser::Op::Set) sets.emplace_back(std::string(path), std::string(body));
+        return LocalClient::request(op, path, body, std::move(done), query);
+    }
+};
+
+}  // namespace
+
+// Removing the first row of an indexed list writes the rows after it back by
+// writableCopy() (src/tesserui/lvgl_ui.cpp). A secret reads as null, so a
+// moved row written with "password": null would be blanked: the written
+// list must have no `password` member in any row, only the writable `name`.
+TEST(lcd_indexed_list_removal_omits_secret) {
+    Accounts node;
+    SetRecorder client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    auto tap = [&](const char* text) {
+        lv_obj_t* l = screen.label(text);
+        CHECK(l != nullptr);
+        if (l) screen.tap(l, each);
+        screen.run(300, each);
+    };
+    ui.begin("/");
+    screen.run(200, each);
+    ui.open("/accounts");
+    screen.run(300, each);
+    tap("Alice");  // the first row, by index
+    CHECK_EQ(ui.current(), std::string("/accounts/0"));
+    tap(LV_SYMBOL_TRASH " Remove");
+    tap("OK");
+    // What the removal wrote, before what the node did with it: a secret
+    // written back as null is rejected, so the payload is the evidence.
+    const std::string* written = nullptr;
+    for (const auto& s : client.sets) {
+        if (s.first == "/accounts") written = &s.second;  // the removal's write
+    }
+    CHECK(written != nullptr);
+    if (!written) return;
+    JsonDocument doc;
+    CHECK(!deserializeJson(doc, *written));
+    CHECK(doc.is<JsonArray>());
+    if (!doc.is<JsonArray>() || doc.size() != 2) {
+        CHECK_EQ(doc.size(), static_cast<size_t>(2));
+        return;
+    }
+    CHECK_EQ(std::string(doc[0]["name"]), "Bob");
+    CHECK_EQ(std::string(doc[1]["name"]), "Carol");
+    for (size_t i = 0; i < doc.size(); i++) {
+        CHECK(doc[i].is<JsonObject>());
+        if (doc[i].is<JsonObject>()) CHECK(doc[i]["password"].isUnbound());  // no member, not null
+    }
+    CHECK_EQ(node.accounts.size(), static_cast<size_t>(2));
+}
+
 TEST(lcd_array) {
     RichRig r;
     r.open("/lists");
