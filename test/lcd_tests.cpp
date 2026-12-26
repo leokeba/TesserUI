@@ -1303,6 +1303,67 @@ TEST(lcd_hold_waits_and_releases) {
 
 namespace {
 
+// A client whose /lamp/press calls wait for answer(), as a gateway's
+// forwarded calls do.
+struct PressGatekeeper : tesser::LocalClient {
+    using LocalClient::LocalClient;
+    std::vector<std::string> sent;  // the bodies of /lamp/press's calls
+    std::vector<ResponseHandler> held;
+    bool request(tesser::Op op, std::string_view path, std::string_view body, ResponseHandler done,
+                 const tesser::Query& query) override {
+        if (op != tesser::Op::Set || path != "/lamp/press") return LocalClient::request(op, path, body, std::move(done), query);
+        sent.emplace_back(body);
+        held.emplace_back(std::move(done));
+        return true;
+    }
+    void answerNoAnswer() {
+        auto calls = std::move(held);
+        held.clear();
+        for (auto& done : calls) {
+            JsonDocument d;
+            d["error"] = "timeout";
+            d["reason"] = "no_answer";
+            d["path"] = "/lamp/press";
+            d["message"] = "remote node didn't answer";
+            if (done) done(tesser::Status::Timeout, d.as<JsonVariantConst>());
+        }
+    }
+};
+
+}  // namespace
+
+TEST(lcd_action_timeout_no_answer_warns) {
+    // Scenario: Press is tapped on /lamp, its set is held, then answered
+    // Status::Timeout with reason "no_answer" and message "remote node
+    // didn't answer". The action may have run, so the UI must show a warn
+    // toast "The action wasn't confirmed", not the raw relay message as an
+    // error, and must not send the call again.
+    Node node;
+    PressGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* press = screen.label("Press");
+    CHECK(press != nullptr);
+    if (!press) return;
+    screen.tap(press, each);
+    CHECK_EQ(client.sent.size(), size_t(1));
+    client.answerNoAnswer();
+    screen.run(50, each);
+    CHECK(screen.label("The action wasn't confirmed") != nullptr);
+    CHECK(screen.label("Press: remote node didn't answer") == nullptr);
+    CHECK_EQ(client.sent.size(), size_t(1));
+}
+
+namespace {
+
 // A motor's register dump: a long read-only list beside other values.
 struct Register {
     std::string name;

@@ -2904,6 +2904,14 @@ void LvglUi::call(Bound& b, const std::string& arg) {
                 200, &bb);
             return;
         }
+        if (s == Status::Timeout && reason && strcmp(reason, "no_answer") == 0) {
+            // A relayed action the gateway could not confirm may have run
+            // (DESIGN §7.4): warn, don't show the relay's message as an
+            // error, and don't send it again. The header dot stays red.
+            connection(false);
+            toast("The action wasn't confirmed", model::Toast::Warn);
+            return;
+        }
         if (s != Status::Ok) {
             error(bb.item->label, s, body);
             return;
