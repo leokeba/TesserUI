@@ -1537,6 +1537,39 @@ TEST(lcd_write_timeout_no_answer_readback_differs) {
     CHECK_EQ(client.gets, size_t(1));
 }
 
+TEST(lcd_write_timeout_peer_offline_errors) {
+    // Scenario: the On switch on /lamp is tapped, its set is held, then
+    // answered Status::Timeout with reason "peer_offline" and message
+    // "peer offline". The write never left, so it is an error as before:
+    // the toast shows "On: peer offline", the optimistic value is
+    // restored, and no read-back is issued.
+    Node node;
+    WriteGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* sw = screen.control("On");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    screen.tap(sw, each);
+    CHECK_EQ(client.sent.size(), size_t(1));
+    CHECK_EQ(client.gets, size_t(0));
+    client.answerPeerOffline();
+    screen.run(50, each);
+    CHECK(!lv_obj_has_state(sw, LV_STATE_CHECKED));  // restored
+    CHECK(screen.label("On: peer offline") != nullptr);
+    CHECK(screen.label("The write wasn't confirmed") == nullptr);
+    CHECK_EQ(client.sent.size(), size_t(1));
+    CHECK_EQ(client.gets, size_t(0));  // no read-back
+}
+
 namespace {
 
 // A motor's register dump: a long read-only list beside other values.
