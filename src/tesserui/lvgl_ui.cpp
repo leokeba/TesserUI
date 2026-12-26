@@ -2775,6 +2775,8 @@ void LvglUi::hideKeyboard() {
 
 // ---- Writes and calls ----------------------------------------------------------
 
+static constexpr const char* kUnconfirmedWrite = "The write wasn't confirmed";
+
 bool LvglUi::offlineRefused(const std::string& what) {
     if (!offline_) return false;
     toast(what + ": the node is offline", true);
@@ -2822,15 +2824,21 @@ void LvglUi::write(Bound& b, const std::string& json) {
                 // a set may carry an action that must not run twice. The
                 // restore below stands until the read-back arrives.
                 connection(false);
-                toast("The write wasn't confirmed", model::Toast::Warn);
+                toast(kUnconfirmedWrite, model::Toast::Warn);
+                // A newer write in flight (a dragged slider's) shows its own
+                // reply; so does one sent before the read-back arrives.
                 std::string written = bb.sent;
-                client_.get(path, [this, alive, gen, index, path, written](Status gs, JsonVariantConst back) {
+                if (bb.pending == 0) client_.get(path, [this, alive, gen, index, path, written](Status gs, JsonVariantConst back) {
                     if (alive.expired() || gen != gen_ || gs != Status::Ok) return;
+                    connection(true);
                     Bound& rb = *bound_[index];
+                    if (rb.pending > 0 || rb.sent != written) return;
                     JsonDocument doc;
-                    if (deserializeJson(doc, written) == DeserializationError::Ok &&
-                        doc.as<JsonVariantConst>() == back) {
-                        if (toast_) lv_obj_set_hidden(toast_, true);
+                    // Only its own toast goes, not one shown since.
+                    if (toast_ && deserializeJson(doc, written) == DeserializationError::Ok &&
+                        doc.as<JsonVariantConst>() == back &&
+                        strcmp(lv_label_get_text(toastLabel_), kUnconfirmedWrite) == 0) {
+                        lv_obj_set_hidden(toast_, true);
                         toastUntil_ = 0;
                     }
                     setValueAt(path, back);

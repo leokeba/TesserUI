@@ -1537,6 +1537,64 @@ TEST(lcd_write_timeout_no_answer_readback_differs) {
     CHECK_EQ(client.gets, size_t(1));
 }
 
+TEST(lcd_write_readback_waits_for_the_last_write) {
+    // Scenario: On is tapped twice, and both writes are answered no_answer.
+    // Only the last one's reply reads the path back.
+    Node node;
+    WriteGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* sw = screen.control("On");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    screen.tap(sw, each);
+    screen.tap(sw, each);
+    CHECK_EQ(client.sent.size(), size_t(2));
+    client.answerNoAnswer();
+    screen.run(50, each);
+    CHECK_EQ(client.gets, size_t(1));
+}
+
+TEST(lcd_write_readback_keeps_a_newer_toast) {
+    // Scenario: a write is unconfirmed, then another one fails before the
+    // read-back arrives. The read-back shows the written value: it drops
+    // its own toast only, never the error shown since.
+    Node node;
+    WriteGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* sw = screen.control("On");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    screen.tap(sw, each);
+    client.answerNoAnswer();
+    screen.run(50, each);
+    screen.tap(sw, each);  // the same value again
+    client.answerPeerOffline();
+    screen.run(50, each);
+    CHECK(screen.label("On: peer offline") != nullptr);
+    client.answerReadBack(true);
+    screen.run(50, each);
+    CHECK(lv_obj_has_state(sw, LV_STATE_CHECKED));
+    CHECK(screen.label("On: peer offline") != nullptr);
+}
+
 TEST(lcd_write_timeout_peer_offline_errors) {
     // Scenario: the On switch on /lamp is tapped, its set is held, then
     // answered Status::Timeout with reason "peer_offline" and message
