@@ -1328,6 +1328,18 @@ struct PressGatekeeper : tesser::LocalClient {
             if (done) done(tesser::Status::Timeout, d.as<JsonVariantConst>());
         }
     }
+    void answerPeerOffline() {
+        auto calls = std::move(held);
+        held.clear();
+        for (auto& done : calls) {
+            JsonDocument d;
+            d["error"] = "timeout";
+            d["reason"] = "peer_offline";
+            d["path"] = "/lamp/press";
+            d["message"] = "peer offline";
+            if (done) done(tesser::Status::Timeout, d.as<JsonVariantConst>());
+        }
+    }
 };
 
 }  // namespace
@@ -1359,6 +1371,35 @@ TEST(lcd_action_timeout_no_answer_warns) {
     screen.run(50, each);
     CHECK(screen.label("The action wasn't confirmed") != nullptr);
     CHECK(screen.label("Press: remote node didn't answer") == nullptr);
+    CHECK_EQ(client.sent.size(), size_t(1));
+}
+
+TEST(lcd_action_timeout_peer_offline_errors) {
+    // Scenario: Press is tapped on /lamp, its set is held, then answered
+    // Status::Timeout with reason "peer_offline" and message "peer
+    // offline". The call never left, so it is an error as before: the
+    // toast shows "Press: peer offline", not the unconfirmed-action warn.
+    Node node;
+    PressGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* press = screen.label("Press");
+    CHECK(press != nullptr);
+    if (!press) return;
+    screen.tap(press, each);
+    CHECK_EQ(client.sent.size(), size_t(1));
+    client.answerPeerOffline();
+    screen.run(50, each);
+    CHECK(screen.label("Press: peer offline") != nullptr);
+    CHECK(screen.label("The action wasn't confirmed") == nullptr);
     CHECK_EQ(client.sent.size(), size_t(1));
 }
 
