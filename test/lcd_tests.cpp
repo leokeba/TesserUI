@@ -1405,6 +1405,101 @@ TEST(lcd_action_timeout_peer_offline_errors) {
 
 namespace {
 
+// A client whose /lamp/on sets and gets wait for answer(), as a gateway's
+// forwarded requests do.
+struct WriteGatekeeper : tesser::LocalClient {
+    using LocalClient::LocalClient;
+    std::vector<std::string> sent;  // the bodies of /lamp/on's sets
+    std::vector<ResponseHandler> heldSets;
+    std::vector<ResponseHandler> heldGets;
+    size_t gets = 0;
+    bool request(tesser::Op op, std::string_view path, std::string_view body, ResponseHandler done,
+                 const tesser::Query& query) override {
+        if (path != "/lamp/on") return LocalClient::request(op, path, body, std::move(done), query);
+        if (op == tesser::Op::Set) {
+            sent.emplace_back(body);
+            heldSets.emplace_back(std::move(done));
+        } else if (op == tesser::Op::Get) {
+            gets++;
+            heldGets.emplace_back(std::move(done));
+        } else {
+            return LocalClient::request(op, path, body, std::move(done), query);
+        }
+        return true;
+    }
+    void answerTimeout(const char* reason, const char* message) {
+        auto calls = std::move(heldSets);
+        heldSets.clear();
+        for (auto& done : calls) {
+            JsonDocument d;
+            d["error"] = "timeout";
+            d["reason"] = reason;
+            d["path"] = "/lamp/on";
+            d["message"] = message;
+            if (done) done(tesser::Status::Timeout, d.as<JsonVariantConst>());
+        }
+    }
+    void answerNoAnswer() { answerTimeout("no_answer", "remote node didn't answer"); }
+    void answerPeerOffline() { answerTimeout("peer_offline", "peer offline"); }
+    void answerReadBack(bool value) {
+        auto calls = std::move(heldGets);
+        heldGets.clear();
+        for (auto& done : calls) {
+            JsonDocument d;
+            d.set(value);
+            if (done) done(tesser::Status::Ok, d.as<JsonVariantConst>());
+        }
+    }
+};
+
+}  // namespace
+
+TEST(lcd_write_timeout_no_answer_readback_matches) {
+    // Scenario: the On switch on /lamp is tapped (off to on), its set is
+    // held, then answered Status::Timeout with reason "no_answer" and
+    // message "remote node didn't answer". The write may have landed, so
+    // the UI must warn "The write wasn't confirmed" and read the path back
+    // once; when the read-back shows the written value (on), the toast is
+    // dropped and the switch shows the read-back, without sending the
+    // write again.
+    Node node;
+    WriteGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* sw = screen.control("On");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    CHECK(!lv_obj_has_state(sw, LV_STATE_CHECKED));
+    screen.tap(sw, each);
+    CHECK_EQ(client.sent.size(), size_t(1));
+    CHECK_EQ(client.sent.back(), std::string("true"));
+    CHECK_EQ(client.gets, size_t(0));
+    client.answerNoAnswer();
+    screen.run(50, each);
+    // The optimistic value is restored and the read-back is issued once.
+    CHECK(!lv_obj_has_state(sw, LV_STATE_CHECKED));
+    CHECK(screen.label("The write wasn't confirmed") != nullptr);
+    CHECK(screen.label("On: remote node didn't answer") == nullptr);
+    CHECK_EQ(client.gets, size_t(1));
+    CHECK_EQ(client.sent.size(), size_t(1));
+    client.answerReadBack(true);
+    screen.run(50, each);
+    CHECK(lv_obj_has_state(sw, LV_STATE_CHECKED));  // the read-back
+    CHECK(screen.label("The write wasn't confirmed") == nullptr);  // dropped
+    CHECK_EQ(client.sent.size(), size_t(1));
+    CHECK_EQ(client.gets, size_t(1));
+}
+
+namespace {
+
 // A motor's register dump: a long read-only list beside other values.
 struct Register {
     std::string name;

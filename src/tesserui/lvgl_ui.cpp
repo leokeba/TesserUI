@@ -2813,6 +2813,35 @@ void LvglUi::write(Bound& b, const std::string& json) {
                 requestShow();
                 return;
             }
+        } else if (s == Status::Timeout) {
+            const char* reason = body["reason"];
+            if (reason && strcmp(reason, "no_answer") == 0) {
+                // A relayed write the gateway could not confirm may have
+                // landed (DESIGN §7.4): warn, read the path back once, and
+                // show what the node reports. The write is not sent again:
+                // a set may carry an action that must not run twice. The
+                // restore below stands until the read-back arrives.
+                connection(false);
+                toast("The write wasn't confirmed", model::Toast::Warn);
+                std::string written = bb.sent;
+                client_.get(path, [this, alive, gen, index, path, written](Status gs, JsonVariantConst back) {
+                    if (alive.expired() || gen != gen_ || gs != Status::Ok) return;
+                    Bound& rb = *bound_[index];
+                    JsonDocument doc;
+                    if (deserializeJson(doc, written) == DeserializationError::Ok &&
+                        doc.as<JsonVariantConst>() == back) {
+                        if (toast_) lv_obj_set_hidden(toast_, true);
+                        toastUntil_ = 0;
+                    }
+                    setValueAt(path, back);
+                    rb.shown.clear();  // show the read-back, as the restore does
+                    sync(rb);
+                    conditions(rb);
+                    for (auto& other : bound_) conditions(*other);
+                });
+            } else {
+                error(bb.item->label, s, body);
+            }
         } else {
             error(bb.item->label, s, body);
         }
