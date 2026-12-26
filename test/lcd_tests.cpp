@@ -1498,6 +1498,45 @@ TEST(lcd_write_timeout_no_answer_readback_matches) {
     CHECK_EQ(client.gets, size_t(1));
 }
 
+TEST(lcd_write_timeout_no_answer_readback_differs) {
+    // Scenario: the On switch on /lamp is tapped (off to on), its set is
+    // held, then answered Status::Timeout with reason "no_answer". The
+    // read-back shows another value (off, the write did not land): the
+    // warn "The write wasn't confirmed" stays and the switch shows the
+    // read-back, without sending the write again.
+    Node node;
+    WriteGatekeeper client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [&] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(300, each);
+    ui.open("/lamp");
+    screen.run(300, each);
+    lv_obj_t* sw = screen.control("On");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    screen.tap(sw, each);
+    CHECK_EQ(client.sent.size(), size_t(1));
+    CHECK_EQ(client.sent.back(), std::string("true"));
+    CHECK_EQ(client.gets, size_t(0));
+    client.answerNoAnswer();
+    screen.run(50, each);
+    CHECK(!lv_obj_has_state(sw, LV_STATE_CHECKED));  // restored
+    CHECK(screen.label("The write wasn't confirmed") != nullptr);
+    CHECK_EQ(client.gets, size_t(1));
+    CHECK_EQ(client.sent.size(), size_t(1));
+    client.answerReadBack(false);  // the write did not land
+    screen.run(50, each);
+    CHECK(!lv_obj_has_state(sw, LV_STATE_CHECKED));  // the read-back
+    CHECK(screen.label("The write wasn't confirmed") != nullptr);  // stays
+    CHECK_EQ(client.sent.size(), size_t(1));
+    CHECK_EQ(client.gets, size_t(1));
+}
+
 namespace {
 
 // A motor's register dump: a long read-only list beside other values.
