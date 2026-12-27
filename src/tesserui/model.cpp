@@ -412,7 +412,9 @@ struct Builder {
         leaf.type = parseNodeType(arg);
         JsonVariantConst value = ui(s, "value");
         if (!value.isNull()) {
-            serializeJson(value, leaf.value);
+            std::string fixedArgument;
+            serializeJson(value, fixedArgument);
+            leaf.value = fixedArgument;
             return;
         }
         if (leaf.type == NodeType::Object) {

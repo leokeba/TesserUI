@@ -48,6 +48,8 @@ template <class T>
 std::string show(const T& v) {
     if constexpr (std::is_enum<T>::value) {
         return std::to_string(static_cast<long long>(v));
+    } else if constexpr (std::is_convertible<T, std::string>::value) {
+        return show(std::string(v));
     } else {
         return std::to_string(v);
     }

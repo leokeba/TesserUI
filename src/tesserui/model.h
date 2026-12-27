@@ -9,7 +9,9 @@
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -110,12 +112,48 @@ const char* toString(Toast t);
 
 // One leaf, section or link: what section 10.2 calls a widget descriptor.
 // Fields that don't apply to its kind stay at their defaults.
+// A string most items leave empty: 4 bytes then on a microcontroller, where a
+// std::string takes 24. An Item has 17 of them,
+// and a page up to a hundred Items.
+class Str {
+public:
+    Str() = default;
+    Str(const char* s) : Str(std::string_view(s ? s : "")) {}
+    Str(const std::string& s) : Str(std::string_view(s)) {}
+    explicit Str(std::string_view s) {
+        if (s.empty()) return;
+        text_.reset(new char[s.size() + 1]);
+        memcpy(text_.get(), s.data(), s.size());
+        text_[s.size()] = 0;
+    }
+    Str(const Str& o) : Str(o.view()) {}
+    Str(Str&&) = default;
+    Str& operator=(const Str& o) { return *this = Str(o.view()); }
+    Str& operator=(Str&&) = default;
+
+    bool empty() const { return !text_; }
+    const char* c_str() const { return text_ ? text_.get() : ""; }
+    size_t size() const { return view().size(); }
+    std::string_view view() const { return c_str(); }
+    operator std::string() const { return c_str(); }
+    operator std::string_view() const { return view(); }
+    void clear() { text_.reset(); }
+
+    friend bool operator==(const Str& a, std::string_view b) { return a.view() == b; }
+    friend bool operator!=(const Str& a, std::string_view b) { return a.view() != b; }
+    friend std::string operator+(std::string a, const Str& b) { return a += b.c_str(); }
+    friend std::string operator+(const Str& a, const char* b) { return std::string(a.c_str()) + b; }
+
+private:
+    std::unique_ptr<char[]> text_;
+};
+
 struct Item {
     ItemKind kind = ItemKind::Leaf;
     std::string name;
     std::string path;
     std::string label;
-    std::string icon;
+    Str icon;
     bool advanced = false;
     bool hidden = false;
     // The level changing it takes when above public: its own and its
@@ -131,25 +169,25 @@ struct Item {
     bool editable = false;
     bool hasMin = false, hasMax = false, hasStep = false;
     double min = 0, max = 0, step = 0;
-    std::string bounds;  // ui.bounds: the value whose magnitude or min/max these follow
+    Str bounds;  // ui.bounds: the value whose magnitude or min/max these follow
     int8_t precision = -1;  // -1: none
     uint32_t maxLength = 0;
-    std::string unit;
-    std::string format;
-    std::string placeholder;
-    std::string confirm;
-    std::string style;
-    std::string returns;
-    std::string auth;  // actions: ui.auth, "login" or "whoami" (section 7.4)
-    std::string element;  // Widget::Element: its tag name
-    std::string value;    // the fixed argument a button sends (JSON text), if any
+    Str unit;
+    Str format;
+    Str placeholder;
+    Str confirm;
+    Str style;
+    Str returns;
+    Str auth;  // actions: ui.auth, "login" or "whoami" (section 7.4)
+    Str element;  // Widget::Element: its tag name
+    Str value;    // the fixed argument a button sends (JSON text), if any
     std::vector<Option> options;
     bool hasOptions = false;  // `options` applies, even empty
-    std::string optionsFrom;  // ui.options: the keyed list whose keys are choices too
-    std::string optionsValue; // ...or the field of an object's children the choice writes
+    Str optionsFrom;  // ui.options: the keyed list whose keys are choices too
+    Str optionsValue; // ...or the field of an object's children the choice writes
     std::vector<std::string> optionsLabel;  // ui.optionsLabel: the row fields a choice's label shows after its key
-    std::string optionsWhereField;          // ui.optionsWhere: a row is a choice if this field equals...
-    std::string optionsWherePath;           // ...the value at this path (resolved)
+    Str optionsWhereField;          // ui.optionsWhere: a row is a choice if this field equals...
+    Str optionsWherePath;           // ...the value at this path (resolved)
     bool secret = false;
     bool deferred = false;
     bool submit = false;
@@ -166,7 +204,7 @@ struct Item {
     // Lists and arrays
     bool hasColumns = false;
     std::vector<Item> columns;  // the element's leaves, paths relative to it
-    std::string key;            // keyed lists: the field naming each element
+    Str key;            // keyed lists: the field naming each element
     uint32_t maxSize = 0;       // 0: none given
     bool fixed = false;         // arrays of a fixed length
     bool reorder = false;
@@ -184,7 +222,7 @@ struct Item {
     // Links
     bool remote = false;
     bool online = true;
-    std::string summary;             // ui.summary: the value shown under its label, absolute
+    Str summary;             // ui.summary: the value shown under its label, absolute
     std::vector<Item> summaryLeaf;   // and its leaf, to format it, when the schema reached it
 
     bool isAction() const { return schemaType == NodeType::Action; }

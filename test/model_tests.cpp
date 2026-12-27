@@ -99,7 +99,7 @@ void write(JsonObject o, const Item& i) {
     if (!i.returns.empty()) o["returns"] = i.returns;
     if (!i.value.empty()) {
         JsonDocument v;
-        deserializeJson(v, i.value);
+        deserializeJson(v, i.value.c_str());
         o["value"] = v.as<JsonVariantConst>();
     }
     if (i.hasOptions) {

@@ -2189,7 +2189,7 @@ void LvglUi::clearSecret(Bound& b) {
 void LvglUi::numberUnit(Bound& b, double v) {
     if (!b.unit) return;
     const std::string* l = model::labelOf(v, *b.item);
-    setLabel(b.unit, l ? *l : b.item->unit);
+    setLabel(b.unit, l ? l->c_str() : b.item->unit.c_str());
 }
 
 LvglUi::Bound& LvglUi::bind(const Item& item, lv_obj_t* r) {
