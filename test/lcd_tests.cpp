@@ -1860,4 +1860,31 @@ TEST(lcd_flags_wait_for_their_value) {
     CHECK_EQ(r.node.days, 0x07);
 }
 
+// A field edited while the form's patch is in flight isn't in it.
+TEST(lcd_form_keeps_what_is_edited_meanwhile) {
+    SlowRig<Rich> r;
+    r.open("/target");
+    auto slider = [&](const char* text) {
+        lv_obj_t* l = r.screen.label(text);
+        return l ? lv_obj_get_child(lv_obj_get_parent(lv_obj_get_parent(l)), 1) : nullptr;
+    };
+    lv_obj_t* az = slider("Az");
+    lv_obj_t* el = slider("El");
+    CHECK(az && el);
+    if (!az || !el) return;
+    r.screen.tap(az, r.each, 0.5f, 0.5f);
+    r.client.path = "/target";
+    r.tap("Go");
+    CHECK_EQ(r.client.held.size(), size_t(1));
+    r.screen.tap(el, r.each, 0.9f, 0.5f);
+    int32_t edited = lv_slider_get_value(el);
+    CHECK(edited > 7000);
+    r.client.answer();
+    r.screen.run(300, r.each);
+    CHECK(r.node.az > 150);
+    CHECK_EQ(lv_slider_get_value(el), edited);
+    r.tap("Go");
+    CHECK(r.node.el > 70);
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

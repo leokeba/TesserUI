@@ -3122,8 +3122,11 @@ void LvglUi::submitDraft(size_t d) {
     JsonObject root = patch.to<JsonObject>();
     for (auto& bp : bound_) {
         Bound& b = *bp;
-        if (b.draft != d + 1 || !b.edited || !b.item) continue;
+        if (b.draft != d + 1 || !b.item) continue;
+        b.sent.clear();
+        if (!b.edited) continue;
         std::string json = controlJson(b);
+        b.sent = json;
         JsonDocument v;
         if (json.empty() || deserializeJson(v, json)) continue;
         // Paths relative to the form's object, or to the argument.
@@ -3178,10 +3181,11 @@ void LvglUi::submitDraft(size_t d) {
                 }
                 return;
             }
-            // Applied: the draft goes, the device's values show.
+            // Applied: the draft goes, the device's values show. A field
+            // edited since stays in it.
             if (reply.is<JsonObjectConst>() && hasValues_) apply(r.path, reply);
             for (auto& b : bound_) {
-                if (b->draft == d + 1) {
+                if (b->draft == d + 1 && !(b->edited && controlJson(*b) != b->sent)) {
                     b->edited = false;
                     b->shown.clear();
                 }
