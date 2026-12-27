@@ -145,3 +145,19 @@ test('every file chosen together is uploaded', async ({ page }) => {
   await page.locator('.files input[type=file]').setInputFiles([file('one.txt'), file('two.txt'), file('three.txt')]);
   for (const name of ['one.txt', 'two.txt', 'three.txt']) await expect(rows(page).filter({ hasText: name })).toBeVisible();
 });
+
+// Dropped on a folder of the tree, whose listing isn't read yet.
+test('a file dropped on a folder never opened asks before replacing', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('dialog', (d) => (asked.push(d.message()), d.dismiss()));
+  await open(page);
+  const files = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(['new\n'], 'boot.log'));
+    return d;
+  });
+  const before = await page.evaluate(() => fetch('http://localhost:8091/api/files/file?filename=/logs/boot.log').then((r) => r.text()));
+  await page.locator('.files .tree .node', { hasText: 'logs' }).dispatchEvent('drop', { dataTransfer: files });
+  await expect.poll(() => asked).toEqual(['Replace boot.log?']);
+  expect(await page.evaluate(() => fetch('http://localhost:8091/api/files/file?filename=/logs/boot.log').then((r) => r.text()))).toBe(before);
+});

@@ -93,7 +93,10 @@
 
   async function upload(files: FileList | null | undefined, into = dir) {
     // A copy: the input is emptied while they go, and its list with it.
-    for (const f of [...(files ?? [])]) {
+    const all = [...(files ?? [])];
+    // What is there must be known, to ask before replacing it.
+    if (!kids[into] && !(await list(into))) return;
+    for (const f of all) {
       if (kids[into]?.some((e) => e.name === f.name) && !confirm(t('Replace {name}?', { name: f.name }))) continue;
       progress = [...progress, [f.name, 0]];
       const r = await transfer(session, node('file'), f, (x) => (progress = progress.map((p) => (p[0] === f.name ? [p[0], x] : p))), join(into, f.name));
@@ -108,6 +111,7 @@
     if (!name) return;
     const p = join(dir, name);
     if (folder) return (await call('mkdir', p)) && list(dir);
+    if (!kids[dir] && !(await list(dir))) return;
     if (kids[dir]?.some((e) => e.name === name) && !confirm(t('Replace {name}?', { name }))) return;
     fresh = p;
     go(p);
