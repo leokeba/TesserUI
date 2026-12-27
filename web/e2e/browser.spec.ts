@@ -137,3 +137,11 @@ test('the editor asks before overwriting a file another client changed', async (
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.editor strong')).toHaveText('boot.log');
 });
+
+// The input is emptied for its next choice, and its list of files with it.
+test('every file chosen together is uploaded', async ({ page }) => {
+  await open(page, '#/files/~/www');
+  const file = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+  await page.locator('.files input[type=file]').setInputFiles([file('one.txt'), file('two.txt'), file('three.txt')]);
+  for (const name of ['one.txt', 'two.txt', 'three.txt']) await expect(rows(page).filter({ hasText: name })).toBeVisible();
+});

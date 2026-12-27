@@ -92,7 +92,8 @@
   }
 
   async function upload(files: FileList | null | undefined, into = dir) {
-    for (const f of files ?? []) {
+    // A copy: the input is emptied while they go, and its list with it.
+    for (const f of [...(files ?? [])]) {
       if (kids[into]?.some((e) => e.name === f.name) && !confirm(t('Replace {name}?', { name: f.name }))) continue;
       progress = [...progress, [f.name, 0]];
       const r = await transfer(session, node('file'), f, (x) => (progress = progress.map((p) => (p[0] === f.name ? [p[0], x] : p))), join(into, f.name));
