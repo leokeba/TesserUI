@@ -419,6 +419,9 @@ export class Session extends Schemas {
   // a node that restarted.
   private async resume() {
     const changed = this.loaded && (await this.identify()) !== this.identity;
+    // Gone again before it said: its return asks again. Taken for another
+    // node, the page would reload with none there to serve it.
+    if (this.state === 'down') return;
     // The node's own page, back with new firmware: the node may serve
     // another bundle than the one running, which only a reload runs.
     if (changed && !this.config.launcher && this.config.routing !== 'memory' && new URL(this.apiUrl(), location.href).origin === location.origin) return location.reload();

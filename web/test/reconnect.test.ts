@@ -200,6 +200,28 @@ describe.each([1, 2])('reconnection, protocol %i (DESIGN §7.5)', (protocol) => 
     expect(again.reload).not.toHaveBeenCalled();
   });
 
+  it("doesn't take a node whose connection went again for another one", async () => {
+    const { s, client, reload } = node(true);
+    client.state('open');
+    await settle();
+    client.state('down');
+    // It opens, and goes before the node said what it is.
+    const answer = client.answer!;
+    client.answer = () => undefined;
+    client.state('open');
+    await settle();
+    client.answer = answer;
+    client.reply('disconnected', null);
+    client.state('down');
+    await settle();
+    expect(reload).not.toHaveBeenCalled();
+    expect(s.loaded).toBe(true);
+    client.state('open');
+    await settle();
+    expect(reload).not.toHaveBeenCalled();
+    expect([s.loaded, s.state]).toEqual([true, 'open']);
+  });
+
   it('reads everything again after a new firmware (another hash)', async () => {
     const { s, client, dev } = node();
     client.state('open');
