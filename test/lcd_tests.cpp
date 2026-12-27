@@ -26,6 +26,7 @@ struct Node {
     bool on = false;
     bool ready = true;
     int level = 10;
+    int basic = 1, deep = 7;
     double gain = 0.5;
     int count = 3;
     int mode = 0;  // an enum through a string
@@ -60,6 +61,11 @@ struct Node {
         dials.value("dim", dim).range(0, 10).ui("labels", "0=off");
         dials.value("trim", trim).range(-1, 1).step(0.01);
         dials.value("key", key).secret();
+        auto& fold = api.object("fold");
+        fold.value("basic", basic).label("Basic");
+        fold.value("second", basic).label("Second");
+        fold.value("deep", deep).label("Deep").readOnly().ui("advanced");
+        fold.value("gated", deep).label("Gated").readOnly().ui("advanced").ui("visibleWhen", "/lamp/on=true");
         // An index (section 6.3): its sub-entries are rows, with summaries.
         auto& sys = api.object("sys").ui("page");
         auto& net = sys.object("net").label("Network").ui("summary", "status/state");
@@ -120,6 +126,52 @@ TEST(lcd_menu_lists_entries) {
     r.ui.back();
     r.screen.run(100, r.each);
     CHECK(r.ui.current().empty());
+}
+
+// Advanced settings are built when they are opened, with their values.
+TEST(lcd_advanced_built_when_opened) {
+    Rig r;
+    r.open("/fold");
+    CHECK(r.screen.label("Basic") != nullptr);
+    // No object of theirs, hidden or not.
+    lv_obj_t* heading = r.screen.label(LV_SYMBOL_RIGHT " Advanced");
+    CHECK(heading != nullptr);
+    if (!heading) return;
+    lv_obj_t* row = lv_obj_get_parent(heading);
+    CHECK_EQ(lv_obj_get_child_count(lv_obj_get_sibling(row, 1)), 0u);
+    lv_obj_t* head = r.screen.label(LV_SYMBOL_RIGHT " Advanced");
+    CHECK(head != nullptr);
+    if (!head) return;
+    r.screen.tap(head, r.each);
+    r.screen.run(300, r.each);
+    CHECK_EQ(r.text("Deep"), "7");
+    r.node.deep = 8;
+    r.node.api.changed("/fold/deep");
+    r.screen.run(300, r.each);
+    CHECK_EQ(r.text("Deep"), "8");
+    // Shown by a value of another page.
+    CHECK(r.screen.label("Gated") == nullptr);
+    r.deviceSet("/lamp/on", "true");
+    CHECK(r.screen.label("Gated") != nullptr);
+    r.ui.back();
+    r.screen.run(100, r.each);
+}
+
+// With the heap nearly gone, a page stops and says so.
+TEST(lcd_page_stops_before_the_heap_is_gone) {
+    Rig r;
+    static lcd::Screen* screen;
+    screen = &r.screen;
+    tesser::setFreeHeapProbe([] { return screen->label("Basic") ? size_t(15000) : size_t(100000); });
+    r.open("/fold");
+    CHECK(r.screen.label("Basic") != nullptr);
+    CHECK(r.screen.label("Second") == nullptr);
+    CHECK(r.screen.label("No memory for the rest: open it on the web") != nullptr);
+    tesser::setFreeHeapProbe(nullptr);
+    r.open("/lamp");
+    r.open("/fold");
+    CHECK(r.screen.label("Second") != nullptr);
+    CHECK(r.screen.label("No memory for the rest: open it on the web") == nullptr);
 }
 
 TEST(lcd_toggle_writes) {

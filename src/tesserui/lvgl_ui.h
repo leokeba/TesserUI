@@ -153,6 +153,13 @@ private:
     struct RowRef;
     using SchemaHandler = std::function<void(tesser::Status, JsonVariantConst)>;
     struct Bound;
+    struct Fold {
+        LvglUi* ui = nullptr;
+        lv_obj_t* body = nullptr;
+        std::function<void(lv_obj_t*)> build;  // until it is opened
+        size_t draft = 0;                      // drafting_ and skip_ where it is
+        const model::Item* skip = nullptr;
+    };
     using Status = tesser::Status;
 
     void chrome();
@@ -224,7 +231,14 @@ private:
     void modal(lv_obj_t* const* objs, size_t n, bool editing);
     void endModal();
     static void onSliderKey(lv_event_t* e);
-    lv_obj_t* collapsible(lv_obj_t* parent, const std::string& title, bool open);
+    // `build` fills its body, the first time it is opened.
+    lv_obj_t* collapsible(lv_obj_t* parent, const std::string& title, std::function<void(lv_obj_t*)> build);
+    void toggle(Fold& fold, lv_obj_t* head);
+    // The controls bound since `first` get their values, choices, conditions.
+    void filled(size_t first);
+    void section(lv_obj_t* body, const model::Item& card);
+    // Room for one more row; if not, `parent` gets a note, once.
+    bool roomFor(lv_obj_t* parent);
 
     // Values
     JsonVariantConst valueAt(std::string_view path) const;
@@ -344,6 +358,8 @@ private:
     bool refreshing_ = false;
     lv_timer_t* menuTimer_ = nullptr;
     std::vector<std::unique_ptr<Bound>> bound_;
+    std::vector<std::unique_ptr<Fold>> folds_;
+    bool cut_ = false;  // the page stopped for lack of memory, and says so
     std::vector<Draft> drafts_;
     size_t drafting_ = 0;                  // while drawing a draft's controls: its index + 1
     const model::Item* skip_ = nullptr;    // while drawing a form: its submit action, drawn last

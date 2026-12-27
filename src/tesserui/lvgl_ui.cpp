@@ -21,6 +21,9 @@ constexpr uint32_t kThrottleMs = 100;  // sliders: one write per 100 ms while dr
 // ESP32: a longer list beside other things is a row that opens it on its
 // own page, which draws up to kPageRows (section 10.2).
 constexpr size_t kInlineRows = 16;
+// The free heap a page leaves: its values, notifications and the radio take
+// from it after the last row is drawn.
+constexpr size_t kBuildReserve = 20 * 1024;
 constexpr size_t kPageRows = 64;
 constexpr uint32_t kRetryMs = 5000;
 constexpr uint32_t kPollMs = 1000;
@@ -955,6 +958,8 @@ void LvglUi::clearContent() {
     firstFocus_ = nullptr;
     retry_ = nullptr;
     bound_.clear();
+    folds_.clear();
+    cut_ = false;
     logs_.clear();
 }
 
@@ -1206,28 +1211,18 @@ void LvglUi::showPage() {
         for (const Item& a : page_.actions) action(content_, a);
         for (const Item& c : page_.cards) {
             if (c.hidden) continue;
+            if (!roomFor(content_)) break;
+            size_t folds = folds_.size();
             lv_obj_t* body = card(c);
             Bound& b = bind(c, lv_obj_get_parent(body) == content_ ? body : lv_obj_get_parent(body));
             b.section = true;
-            if (c.form) {
-                form(body, c);
-                continue;
-            }
-            bool hasItems = anyShown(c.items);
-            items(body, c.items);
-            if (hasItems) {
-                advanced(body, c.advancedItems);
-            } else {
-                items(body, c.advancedItems);
-            }
+            if (folds_.size() == folds) section(body, c);  // else when it is opened
         }
         if (!r.list.empty() && listEditable_) removeFooter();
         if (page_.cards.empty() && page_.actions.empty()) message("Nothing to show here.", false);
         focusFirst();
         subscribe();
-        for (auto& b : bound_) {
-            if (b->widget == Widget::Select && b->item && !b->item->optionsFrom.empty()) loadChoices(*b);
-        }
+        filled(0);
         watchConditions();
         watchNode();
     });
@@ -1829,31 +1824,90 @@ lv_obj_t* LvglUi::label(lv_obj_t* parent, const std::string& t, bool grow) {
     return l;
 }
 
-// A heading that opens and closes the body under it.
-lv_obj_t* LvglUi::collapsible(lv_obj_t* parent, const std::string& t, bool open) {
+// A heading that opens and closes the body under it, built when it is first
+// opened: a page's advanced settings are often most of it, and a board
+// without PSRAM has no room for rows nobody looks at (section 10.2).
+lv_obj_t* LvglUi::collapsible(lv_obj_t* parent, const std::string& t, std::function<void(lv_obj_t*)> build) {
     lv_obj_t* head = row(parent, false);
     lv_obj_set_clickable(head, true);
     lv_obj_t* l = lv_label_create(head);
-    std::string caption = std::string(open ? LV_SYMBOL_DOWN " " : LV_SYMBOL_RIGHT " ") + t;
-    setLabel(l, caption.c_str());
+    setLabel(l, LV_SYMBOL_RIGHT " " + t);
     lv_obj_set_style_text_opa(l, LV_OPA_80, 0);
     lv_obj_t* body = row(parent, true);
-    if (!open) lv_obj_set_hidden(body, true);
+    lv_obj_set_hidden(body, true);
+    auto fold = std::make_unique<Fold>();
+    fold->ui = this;
+    fold->body = body;
+    fold->build = std::move(build);
+    fold->draft = drafting_;
+    fold->skip = skip_;
     lv_obj_add_event_cb(
         head,
         [](lv_event_t* e) {
-            lv_obj_t* h = lv_event_get_target_obj(e);
-            lv_obj_t* b = static_cast<lv_obj_t*>(lv_event_get_user_data(e));
-            bool opening = lv_obj_is_hidden(b);
-            lv_obj_set_hidden(b, !(opening));
-            lv_obj_t* hl = lv_obj_get_child(h, 0);
-            std::string now = lv_label_get_text(hl);
-            // The symbol is the first 3 bytes (one private-use code point).
-            now = std::string(opening ? LV_SYMBOL_DOWN : LV_SYMBOL_RIGHT) + now.substr(3);
-            lv_label_set_text(hl, now.c_str());  // fitted when it was made
+            Fold* f = static_cast<Fold*>(lv_event_get_user_data(e));
+            f->ui->toggle(*f, lv_event_get_target_obj(e));
         },
-        LV_EVENT_CLICKED, body);
+        LV_EVENT_CLICKED, fold.get());
+    folds_.push_back(std::move(fold));
     return body;
+}
+
+void LvglUi::toggle(Fold& f, lv_obj_t* head) {
+    bool opening = lv_obj_is_hidden(f.body);
+    lv_obj_set_hidden(f.body, !opening);
+    lv_obj_t* l = lv_obj_get_child(head, 0);
+    // The symbol is the first 3 bytes (one private-use code point).
+    std::string now = std::string(opening ? LV_SYMBOL_DOWN : LV_SYMBOL_RIGHT) + (lv_label_get_text(l) + 3);
+    lv_label_set_text(l, now.c_str());  // fitted when it was made
+    if (!opening || !f.build) return;
+    std::function<void(lv_obj_t*)> build;
+    build.swap(f.build);
+    size_t first = bound_.size();
+    // As it was where the heading is: a form's draft, its submit button.
+    size_t draft = drafting_;
+    const Item* skip = skip_;
+    drafting_ = f.draft;
+    skip_ = f.skip;
+    build(f.body);
+    drafting_ = draft;
+    skip_ = skip;
+    filled(first);
+    // Conditions on values of other pages: read with those there were.
+    for (size_t i = first; i < bound_.size(); i++) {
+        const Item* item = bound_[i]->item;
+        if (!item) continue;
+        bool outside = false;
+        for (const auto* conds : {&item->visibleWhen, &item->enabledWhen}) {
+            for (const model::Condition& c : *conds) outside = outside || !model::isUnder(c.path, page_.path);
+        }
+        if (!outside) continue;
+        if (!watch_.path.empty()) client_.unsubscribe(watch_.path);
+        watch_.path.clear();
+        watch_.values.clear();
+        watch_.has = false;
+        watchConditions();
+        break;
+    }
+    syncAll();
+}
+
+void LvglUi::filled(size_t first) {
+    for (size_t i = first; i < bound_.size(); i++) {
+        Bound& b = *bound_[i];
+        if (b.widget == Widget::Select && b.item && !b.item->optionsFrom.empty()) loadChoices(b);
+    }
+}
+
+// LVGL aborts, or draws nothing, when an allocation fails: a page stops
+// before the heap is gone, with what the network and the values still need.
+bool LvglUi::roomFor(lv_obj_t* parent) {
+    if (tesser::freeHeap() >= kBuildReserve) return true;
+    if (!cut_) {
+        cut_ = true;
+        lv_obj_t* l = label(parent, "No memory for the rest: open it on the web", false);
+        lv_obj_set_style_text_color(l, lv_palette_main(LV_PALETTE_ORANGE), 0);
+    }
+    return false;
 }
 
 lv_obj_t* LvglUi::card(const Item& section) {
@@ -1865,7 +1919,10 @@ lv_obj_t* LvglUi::card(const Item& section) {
     lv_obj_set_overflow_visible(c, true);  // a row's dot glow
     lv_obj_set_scrollable(c, false);
     if (section.label.empty()) return c;
-    if (section.collapsed) return collapsible(c, section.label, false);
+    if (section.collapsed) {
+        const Item* sec = &section;
+        return collapsible(c, section.label, [this, sec](lv_obj_t* body) { this->section(body, *sec); });
+    }
     lv_obj_t* t = label(c, section.label, false);
 #if LV_FONT_MONTSERRAT_16
     if (!m_.compact) lv_obj_set_style_text_font(t, &lv_font_montserrat_16, 0);
@@ -1873,9 +1930,25 @@ lv_obj_t* LvglUi::card(const Item& section) {
     return c;
 }
 
+// What a card holds.
+void LvglUi::section(lv_obj_t* body, const Item& c) {
+    if (c.form) {
+        form(body, c);
+        return;
+    }
+    bool hasItems = anyShown(c.items);
+    items(body, c.items);
+    if (hasItems) {
+        advanced(body, c.advancedItems);
+    } else {
+        items(body, c.advancedItems);
+    }
+}
+
 void LvglUi::items(lv_obj_t* parent, const std::vector<Item>& list) {
     for (const Item& item : list) {
         if (item.hidden || &item == skip_) continue;
+        if (!roomFor(parent)) return;
         switch (item.kind) {
             case ItemKind::Leaf:
                 leaf(parent, item);
@@ -1921,7 +1994,8 @@ void LvglUi::items(lv_obj_t* parent, const std::vector<Item>& list) {
 
 void LvglUi::advanced(lv_obj_t* parent, const std::vector<Item>& list) {
     if (!anyShown(list)) return;
-    items(collapsible(parent, "Advanced", false), list);
+    const std::vector<Item>* all = &list;  // the page's, as long as its rows
+    collapsible(parent, "Advanced", [this, all](lv_obj_t* body) { items(body, *all); });
 }
 
 void LvglUi::dot(lv_obj_t* parent, bool online) {
@@ -3319,7 +3393,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     };
     size_t i = 0;
     for (JsonVariantConst e : a) {
-        if (i == kPageRows) break;
+        if (i == kPageRows || tesser::freeHeap() < kBuildReserve) break;
         std::string id = std::to_string(i);
         if (!item.key.empty() && e[item.key].is<const char*>()) id = e[item.key].as<const char*>();
         std::string name, summary;
@@ -3853,8 +3927,8 @@ void LvglUi::watchConditions() {
     watch_.path = at;
     std::weak_ptr<int> alive = alive_;
     uint32_t gen = gen_;
-    bool sent = client_.subscribe(at, [this, alive, gen](Status s, JsonVariantConst body) {
-        if (alive.expired() || gen != gen_) return;
+    bool sent = client_.subscribe(at, [this, alive, gen, at](Status s, JsonVariantConst body) {
+        if (alive.expired() || gen != gen_ || watch_.path != at) return;
         if (s != Status::Ok) {
             watch_.path.clear();  // such conditions pass, as before
             return;

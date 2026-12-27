@@ -264,6 +264,9 @@ extern "C" void app_main() {
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+    // What the library may not take: a message too large for the heap left by
+    // a full page is refused (and read again in smaller parts), not an abort.
+    tesser::setHeapFloor(8 * 1024);
     buildTree();
     api.persistence(storage);  // the backlight and the orientation, in NVS
     api.load();
