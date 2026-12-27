@@ -65,3 +65,10 @@ test('a serial port only if the bridge lists it', async () => {
   assert.equal(await opens(`/s/${encodeURIComponent('/etc/hosts')}`, { origin: 'https://leokeba.github.io' }), false);
   assert.equal(await opens(`/s/${encodeURIComponent('/dev/null')}`, { origin: 'https://leokeba.github.io' }), false);
 });
+
+test('a path that is not one is refused, and the bridge goes on', async () => {
+  for (const path of ['/%', '/n/%/api', '/firmware/%/x', '//']) assert.ok((await get({}, path)).status >= 400, path);
+  assert.equal(await opens('/s/%'), false);
+  assert.equal(await opens('//'), false);
+  assert.equal((await get({})).status, 200);
+});

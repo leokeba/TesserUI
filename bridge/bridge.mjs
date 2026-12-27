@@ -205,7 +205,10 @@ function cors(origin) {
     : {};
 }
 
-const server = createServer(async (req, res) => {
+// A request that can't be read (a stray % in its path) is refused: thrown in
+// an async handler, it would end the bridge.
+const server = createServer((req, res) => answer(req, res).catch(() => (res.headersSent ? res.destroy() : res.writeHead(400).end())));
+async function answer(req, res) {
   if (!allowed(req)) return res.writeHead(403).end('not allowed\n');
   const h = cors(req.headers.origin);
   if (req.method === 'OPTIONS') return res.writeHead(204, h).end();
@@ -290,7 +293,7 @@ const server = createServer(async (req, res) => {
     }
   }
   res.writeHead(404, h).end();
-});
+}
 
 // A request's body for the node: streamed through, so a firmware upload
 // (1.7 MB at 50-70 KB/s over the node's Wi-Fi, after an erase) goes as the
@@ -325,7 +328,13 @@ async function requestBody(req, wait) {
 // bridge lists, which no other page holds (409 then: opening it again would
 // reset the board under the other page).
 const wss = new WebSocketServer({ noServer: true });
-server.on('upgrade', async (req, socket, head) => {
+server.on('upgrade', (req, socket, head) => {
+  // Node's own handler is gone by now: an error (a page that left) unheard
+  // would end the bridge.
+  socket.on('error', () => socket.destroy());
+  upgrade(req, socket, head).catch(() => socket.destroy());
+});
+async function upgrade(req, socket, head) {
   if (!allowed(req)) return socket.destroy();
   const url = new URL(req.url, base);
   const n = url.pathname.match(/^\/n\/([^/]+)\/ws$/);
@@ -339,7 +348,7 @@ server.on('upgrade', async (req, socket, head) => {
     return wss.handleUpgrade(req, socket, head, (ws) => serial(ws, path));
   }
   socket.destroy();
-});
+}
 
 function proxyWs(client, target) {
   const up = new WebSocket(target);
@@ -354,12 +363,14 @@ function proxyWs(client, target) {
   up.on('close', end);
   up.on('error', end);
   client.on('close', end);
+  client.on('error', end);
 }
 
 // One page per port at a time: the port's line, until it closes.
 const lines = new Map();
 async function serial(ws, path) {
   lines.set(path, ws);
+  ws.on('error', () => ws.close());
   const port = new SerialPort({ path, baudRate: 115200, autoOpen: false });
   try {
     await new Promise((resolve, reject) => port.open((e) => (e ? reject(e) : resolve())));
