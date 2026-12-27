@@ -3463,6 +3463,11 @@ void LvglUi::addElement(Bound& b, const std::string& key) {
     } else {
         for (size_t i = 0; i <= a.size(); i++) arr.add<JsonObject>();
     }
+    // Written whole: one cut short would remove the last ones.
+    if (values_.overflowed() || out.overflowed()) {
+        toast(item.label + ": out of memory", true);
+        return;
+    }
     std::string json;
     serializeJson(out, json);
     send(item.path, json, item.label);
@@ -3489,6 +3494,12 @@ void LvglUi::removeFooter() {
 void LvglUi::removeElement() {
     const Route& r = route_.back();
     JsonArrayConst a = listValue_.as<JsonArrayConst>();
+    // The list is written whole: not one that isn't read yet, or was cut by
+    // a lack of memory, which would remove the others too.
+    if (!hasValues_ || a.isNull() || listValue_.overflowed()) {
+        toast(r.title + ": the list isn't read yet", true);
+        return;
+    }
     JsonDocument out;
     JsonArray arr = out.to<JsonArray>();
     size_t index = static_cast<size_t>(strtoul(r.id.c_str(), nullptr, 10));
@@ -3506,6 +3517,10 @@ void LvglUi::removeElement() {
             writableCopy(e, elementSchema_.as<JsonObjectConst>(), arr.add<JsonObject>());
         }
         i++;
+    }
+    if (out.overflowed()) {
+        toast(r.title + ": out of memory", true);
+        return;
     }
     std::string json;
     serializeJson(out, json);

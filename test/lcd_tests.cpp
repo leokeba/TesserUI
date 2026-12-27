@@ -1732,4 +1732,114 @@ TEST(lcd_log_lines) {
     CHECK(r.screen.label("I demo: last") == nullptr);
 }
 
+// ---- Slow answers -----------------------------------------------------------
+
+namespace {
+
+// A client whose requests of one kind, at one path, wait for answer(), as
+// those of a slow gateway do.
+struct Holder : tesser::LocalClient {
+    using LocalClient::LocalClient;
+    struct Call {
+        tesser::Op op;
+        std::string path, body;
+        ResponseHandler done;
+        tesser::Query query;
+        std::string keys;
+    };
+    tesser::Op op = tesser::Op::Set;
+    std::string path;  // held; empty: none
+    std::vector<Call> held;
+    std::vector<std::string> sent;  // every "path body" written, and "unsub path"
+    bool request(tesser::Op o, std::string_view p, std::string_view body, ResponseHandler done,
+                 const tesser::Query& query) override {
+        if (o == tesser::Op::Set) sent.push_back(std::string(p) + " " + std::string(body));
+        if (o == tesser::Op::Unsubscribe) sent.push_back("unsub " + std::string(p));
+        if (path.empty() || o != op || p != path) return LocalClient::request(o, p, body, std::move(done), query);
+        held.push_back({o, std::string(p), std::string(body), std::move(done), query, std::string(query.keys)});
+        return true;
+    }
+    // Lets those held through, and what follows.
+    void answer() {
+        path.clear();
+        auto calls = std::move(held);
+        held.clear();
+        for (Call& c : calls) {
+            c.query.keys = c.keys;
+            LocalClient::request(c.op, c.path, c.body, std::move(c.done), c.query);
+        }
+    }
+    size_t count(const char* what) const {
+        size_t n = 0;
+        for (const std::string& s : sent) n += s == what;
+        return n;
+    }
+};
+
+template <typename N>
+struct SlowRig {
+    N node;
+    Holder client{node.api};
+    lcd::Screen screen;
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [this] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    SlowRig() {
+        ui.begin("/");
+        screen.run(200, each);
+    }
+    void open(const char* path) {
+        ui.open(path);
+        screen.run(300, each);
+    }
+    void tap(const char* text) {
+        lv_obj_t* l = screen.label(text);
+        CHECK(l != nullptr);
+        if (l) screen.tap(l, each);
+        screen.run(300, each);
+    }
+    void press(const char* text) {
+        lv_obj_t* l = screen.label(text);
+        CHECK(l != nullptr);
+        if (!l) return;
+        lv_area_t a;
+        lv_obj_get_coords(l, &a);
+        screen.press((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+    }
+};
+
+// A jog button enabled while the motor is ready.
+struct Motor {
+    tesser::Api api;
+    bool ready = true;
+    bool jogging = false;
+    Motor() {
+        auto& m = api.object("motor");
+        m.value("ready", ready);
+        m.action("jog", [this](bool on) { jogging = on; }).ui("widget", "hold").ui("enabledWhen", "ready=true");
+    }
+};
+
+}  // namespace
+
+// The list is written whole: with none read yet, "the others" were none.
+TEST(lcd_remove_waits_for_the_list) {
+    SlowRig<Accounts> r;
+    r.open("/accounts");
+    r.client.op = tesser::Op::Subscribe;
+    r.client.path = "/accounts";
+    r.tap("Bob");
+    CHECK_EQ(r.ui.current(), std::string("/accounts/1"));
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    r.tap("OK");
+    CHECK_EQ(r.node.accounts.size(), size_t(3));
+    r.client.answer();
+    r.screen.run(300, r.each);
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    r.tap("OK");
+    CHECK_EQ(r.node.accounts.size(), size_t(2));
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }
