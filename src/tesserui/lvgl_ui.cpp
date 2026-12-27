@@ -1321,7 +1321,9 @@ void LvglUi::subscribe() {
                 syncAll();
                 return;
             }
-            subscribed_.clear();
+            // One that timed out may have been taken: unsubscribed with the
+            // page all the same.
+            if (s != Status::Timeout) subscribed_.clear();
             if (s == Status::Busy || s == Status::NotAllowed) {
                 // No subscription to be had: read the page once a second.
                 poll();

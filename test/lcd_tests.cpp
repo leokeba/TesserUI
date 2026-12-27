@@ -1953,4 +1953,21 @@ TEST(lcd_keepalive_waits_for_its_answer) {
     CHECK(r.node.outputs - before >= 4);
 }
 
+// A subscription that timed out may have been taken: given back with its
+// page, or such orphans fill the client's 4.
+TEST(lcd_timed_out_subscription_is_given_back) {
+    SlowRig<Node> r;
+    r.client.op = tesser::Op::Subscribe;
+    r.client.path = "/lamp";
+    r.open("/lamp");
+    CHECK_EQ(r.client.held.size(), size_t(1));
+    if (r.client.held.empty()) return;
+    JsonDocument none;
+    r.client.held[0].done(tesser::Status::Timeout, none.as<JsonVariantConst>());
+    r.client.held.clear();
+    r.ui.back();
+    r.screen.run(300, r.each);
+    CHECK_EQ(r.client.count("unsub /lamp"), size_t(1));
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }
