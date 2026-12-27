@@ -344,7 +344,8 @@ async function upgrade(req, socket, head) {
   const path = s && decodeURIComponent(s[1]);
   if (path && (await serialPorts().catch(() => [])).some((p) => p.path === path)) {
     if (lines.has(path)) return socket.end('HTTP/1.1 409 Conflict\r\n\r\n');
-    lines.set(path, null);
+    // Held from serial() on, called at once, or not at all for a page that
+    // left while the ports were listed.
     return wss.handleUpgrade(req, socket, head, (ws) => serial(ws, path));
   }
   socket.destroy();
@@ -379,6 +380,16 @@ async function serial(ws, path) {
     ws.close(1011, String(e.message).slice(0, 100));
     return;
   }
+  const end = () => {
+    if (lines.get(path) === ws) lines.delete(path);
+    ws.close();
+    if (port.isOpen) port.close();
+  };
+  port.on('close', end);
+  port.on('error', end);
+  ws.on('close', end);
+  // The page left while the port opened: its 'close' has been.
+  if (ws.readyState !== WebSocket.OPEN) return end();
   port.write('\n');  // opening resets most devkits: flush what the board got while booting
   let buf = '';
   port.on('data', (d) => {
@@ -392,14 +403,6 @@ async function serial(ws, path) {
     }
   });
   ws.on('message', (data) => port.write(data.toString() + '\n'));
-  const end = () => {
-    if (lines.get(path) === ws) lines.delete(path);
-    ws.close();
-    if (port.isOpen) port.close();
-  };
-  port.on('close', end);
-  port.on('error', end);
-  ws.on('close', end);
 }
 
 server.listen(port, '127.0.0.1', () => {
