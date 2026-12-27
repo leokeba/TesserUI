@@ -1551,6 +1551,13 @@ void LvglUi::conditions(Bound& b) {
     // for a call, not while it is in flight.
     bool on = (b.item->enabledWhen.empty() || holds(b.item->enabledWhen)) && allowed(*b.item) && !offline_;
     if (b.item->isAction() && b.pending > 0 && b.item->widget != Widget::Hold) on = false;
+    if (!on && b.hold) {
+        // LVGL tells a disabled button nothing, its release included: the
+        // calls would go on without a finger.
+        lv_timer_delete(b.hold);
+        b.hold = nullptr;
+        if (!offline_) call(b, "false");
+    }
     auto set = [on](lv_obj_t* o) {
         if (on) {
             lv_obj_remove_state(o, LV_STATE_DISABLED);

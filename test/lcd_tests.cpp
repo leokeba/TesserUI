@@ -1887,4 +1887,26 @@ TEST(lcd_form_keeps_what_is_edited_meanwhile) {
     CHECK(r.node.el > 70);
 }
 
+// LVGL tells a disabled button nothing, its release included: the calls went
+// on without a finger, and moved the motor once it was ready again.
+TEST(lcd_hold_ends_when_disabled) {
+    SlowRig<Motor> r;
+    r.open("/motor");
+    r.press("Jog");
+    r.screen.run(400, r.each);
+    CHECK(r.node.jogging);
+    r.node.ready = false;
+    r.node.api.changed("/motor/ready");
+    r.screen.run(400, r.each);
+    CHECK(!r.node.jogging);
+    r.screen.release();
+    r.screen.run(100, r.each);
+    r.node.ready = true;
+    r.node.api.changed("/motor/ready");
+    size_t calls = r.client.count("/motor/jog true");
+    r.screen.run(1000, r.each);
+    CHECK(!r.node.jogging);
+    CHECK_EQ(r.client.count("/motor/jog true"), calls);
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }
