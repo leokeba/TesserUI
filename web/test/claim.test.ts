@@ -82,6 +82,16 @@ describe('claiming (DESIGN §9.7.3)', () => {
     expect(s.signedIn).toBe(true);
   });
 
+  // The list is written whole: without the others' names, they would go.
+  it('writes nothing when the accounts could not be read', async () => {
+    const { s, client, load } = setup();
+    await load();
+    const answer = client.answer!;
+    client.answer = (r) => (r.op === 'get' && r.path === '/sys/auth/users' ? { status: 'busy', body: { error: 'busy', message: 'try again' } } : answer(r));
+    expect(await claim(s, '/sys/auth', 'admin', 'pw')).toBe('try again');
+    expect(client.sent.some((r) => r.op === 'set')).toBe(false);
+  });
+
   it("says why the node refused, and doesn't sign in", async () => {
     const { s, client, load } = setup({ set: () => ({ status: 'invalid_value', body: { error: 'invalid_value', message: '1 to 64 characters', path: '/sys/auth/users/0/password' } }) });
     await load();
