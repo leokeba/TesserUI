@@ -36,13 +36,18 @@
   // until the next edit; a hidden tab pauses it.
   const shown = getContext<(() => boolean) | undefined>(SHOWN) ?? (() => true);
   let stalled = $state(false);
+  let sending = false;
   $effect(() => {
     const ms = leaf.keepalive;
     if (!ms || !value || disabled || draft || !visible || stalled || !shown()) return;
     const v = value;
     const send = () =>
       untrack(() => {
-        if (!store.pending[leaf.path]) store.resend(leaf.path, v).then((ok) => ok || (stalled = true));
+        // One at a time: through a slow gateway they would pile up past its
+        // maxPending, and the write that stops the motor be refused.
+        if (sending || store.pending[leaf.path]) return;
+        sending = true;
+        store.resend(leaf.path, v).then((ok) => ((sending = false), ok || (stalled = true)));
       });
     let timer: ReturnType<typeof setInterval> | undefined;
     const run = () => {

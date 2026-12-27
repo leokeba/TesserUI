@@ -104,3 +104,15 @@ test('a form keeps a field edited while its patch is in flight', async ({ page }
   await page.getByRole('button', { name: 'Go', exact: true }).click();
   await expect.poll(() => api.sets[1]?.body).toEqual({ b: 'later', go: null });
 });
+
+test('a keep-alive waits for the answer of the last one', async ({ page }) => {
+  const api = await node(page, { output: { type: 'number', writable: true, min: -1, max: 1, ui: { keepalive: 100 } } }, { output: 0.5 });
+  const writes = gate();
+  api.writes = writes.shut;
+  await page.goto(url);
+  await expect.poll(() => api.sets.length).toBe(1);
+  await page.waitForTimeout(600);
+  expect(api.sets.length).toBe(1);
+  writes.open();
+  await expect.poll(() => api.sets.length).toBeGreaterThan(3);
+});
