@@ -185,6 +185,23 @@ describe('store: writes the gateway could not confirm (DESIGN §7.4)', () => {
     expect(store.toasts.list).toEqual([]);
     expect(client.sent.map((r) => `${r.op} ${r.path}`)).toEqual(['set /form', 'get /form']);
   });
+  it('takes a list read back as written for confirmed', async () => {
+    const { client, store } = setup();
+    store.apply('/', { users: [{ name: 'a', admin: true }] });
+    const written: string[] = [];
+    store.onWritten = (p) => written.push(p);
+    // Each element is a patch: a field left out keeps its value.
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/users') : { status: 'ok', body: [{ name: 'a', admin: true }, { name: 'b', admin: false }] });
+    const r = await store.write('/users', [{ name: 'a' }, { name: 'b' }]);
+    expect(r.status).toBe('ok');  // the new element's form closes
+    expect(store.get('/users')).toEqual([{ name: 'a', admin: true }, { name: 'b', admin: false }]);
+    expect(store.toasts.list).toEqual([]);
+    expect(written).toEqual(['/users']);
+    // Not one that lacks an element.
+    client.answer = (r) => (r.op === 'set' ? relayTimeout('/users') : { status: 'ok', body: [{ name: 'a', admin: true }] });
+    expect((await store.write('/users', [{ name: 'a' }, { name: 'b' }])).status).toBe('timeout');
+    expect(store.toasts.list).toHaveLength(1);
+  });
   it('toasts the patch wasn\'t confirmed when a field did not land', async () => {
     const { client, store } = setup();
     store.apply('/', { form: { a: 0, b: 2 } });
