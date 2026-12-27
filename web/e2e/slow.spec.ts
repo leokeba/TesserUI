@@ -116,3 +116,19 @@ test('a keep-alive waits for the answer of the last one', async ({ page }) => {
   writes.open();
   await expect.poll(() => api.sets.length).toBeGreaterThan(3);
 });
+
+test('the same file can be uploaded twice', async ({ page }) => {
+  const api = await node(page, { firmware: { type: 'file', writable: true, contentType: 'application/octet-stream' } }, {});
+  await page.goto(url);
+  for (const n of [1, 2]) {
+    // As the browser's dialog does: choosing the file the input holds
+    // already changes nothing.
+    const input = page.locator('input[type=file]');
+    await expect(input).toBeAttached();
+    expect(await input.evaluate((e: HTMLInputElement) => e.value)).toBe('');
+    await input.setInputFiles({ name: 'firmware.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('abc') });
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+    await expect(page.locator('output')).toHaveText(/Uploaded/);
+    expect(api.sets.length).toBe(n);
+  }
+});

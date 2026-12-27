@@ -94,7 +94,7 @@
   {/if}
   {#if leaf.editable}
     <!-- The input is hidden; its label is the button. -->
-    <input class="sr" {id} type="file" {accept} disabled={disabled || progress !== null} onchange={(e) => (file = e.currentTarget.files?.[0] ?? null)} />
+    <input class="sr" {id} type="file" {accept} disabled={disabled || progress !== null} onchange={(e) => ((file = e.currentTarget.files?.[0] ?? null), (e.currentTarget.value = ''))} />
     <label for={id} class="pick" class:off={disabled || progress !== null}>{file ? t('Change…') : t('Choose a file…')}</label>
     {#if file}
       <span class="name" title={file.name}>{file.name} <span class="muted">{bytes(file.size)}</span></span>
