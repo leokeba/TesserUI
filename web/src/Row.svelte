@@ -13,16 +13,20 @@
 
   const get = reader(store, draft);
   const visible = $derived(!leaf.visibleWhen || holds(leaf.visibleWhen, get));
-  const disabled = $derived(
-    session.state !== 'open' ||
-      session.isOffline(leaf.path) ||
-      !session.can(leaf.access) ||
-      (!!leaf.enabledWhen && !holds(leaf.enabledWhen, get)),
-  );
   const modified = $derived(!!draft && leaf.path in draft.values);
   // Not refreshed for a while: the node is busy or doesn't answer (DESIGN.md §7.3).
   const stale = $derived(store.isStale(leaf.path));
   const value = $derived(modified ? draft!.values[leaf.path] : store.get(leaf.path));
+  // Written whole, a list or flags wait for their value: with none read yet,
+  // an element added would replace the others. Not in a new element's draft.
+  const unread = $derived(value === undefined && ['table', 'list', 'flags'].includes(leaf.widget) && !leaf.path.includes('/+/'));
+  const disabled = $derived(
+    unread ||
+      session.state !== 'open' ||
+      session.isOffline(leaf.path) ||
+      !session.can(leaf.access) ||
+      (!!leaf.enabledWhen && !holds(leaf.enabledWhen, get)),
+  );
   const error = $derived(store.errors[leaf.path]);
   const id = $derived(`t${leaf.path.replace(/[^\w-]/g, '_')}`);
 
