@@ -2694,6 +2694,13 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
             return;
         default:
             if (code == LV_EVENT_VALUE_CHANGED && !b.forAction) {
+                // Flags are written together: with none read yet, one tapped
+                // would clear the others.
+                if (w == Widget::Flags && !(b.draft && drafts_[b.draft - 1].action) && valueAt(item.path).isUnbound()) {
+                    lv_obj_set_state(target, LV_STATE_CHECKED, !lv_obj_has_state(target, LV_STATE_CHECKED));
+                    toast(item.label + ": not read yet", true);
+                    return;
+                }
                 std::string json = controlJson(b);
                 if (!json.empty()) commit(b, json);
             }

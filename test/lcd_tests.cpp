@@ -1842,4 +1842,22 @@ TEST(lcd_remove_waits_for_the_list) {
     CHECK_EQ(r.node.accounts.size(), size_t(2));
 }
 
+// The same for a set of flags, written whole too.
+TEST(lcd_flags_wait_for_their_value) {
+    SlowRig<Rich> r;
+    r.client.op = tesser::Op::Subscribe;
+    r.client.path = "/misc";
+    r.open("/misc");
+    lv_obj_t* flags = r.screen.control("Days");
+    CHECK(flags != nullptr);
+    if (!flags) return;
+    r.screen.tap(lv_obj_get_child(flags, 1), r.each);
+    CHECK_EQ(r.node.days, 0x05);
+    r.client.answer();
+    r.screen.run(300, r.each);
+    CHECK(!lv_obj_has_state(lv_obj_get_child(flags, 1), LV_STATE_CHECKED));
+    r.screen.tap(lv_obj_get_child(flags, 1), r.each);
+    CHECK_EQ(r.node.days, 0x07);
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }
