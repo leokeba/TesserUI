@@ -1938,4 +1938,19 @@ TEST(lcd_reply_between_back_and_the_menu) {
     CHECK(r.ui.current().empty());
 }
 
+// Through a slow gateway, re-sends would pile up past its maxPending, and
+// the write that stops the motor be refused (section 7.4).
+TEST(lcd_keepalive_waits_for_its_answer) {
+    SlowRig<Secure> r;
+    r.node.output = 0.5;
+    r.client.path = "/settings/output";
+    r.open("/settings");
+    r.screen.run(2000, r.each);
+    CHECK_EQ(r.client.held.size(), size_t(1));
+    r.client.answer();
+    int before = r.node.outputs;
+    r.screen.run(1000, r.each);
+    CHECK(r.node.outputs - before >= 4);
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

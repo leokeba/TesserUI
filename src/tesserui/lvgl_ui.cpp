@@ -360,6 +360,7 @@ struct LvglUi::Bound {
     std::vector<model::Option> choices;  // a select's, with a keyed list's keys (ui.options)
     bool hasChoices = false;
     bool stalled = false;     // a keep-alive refused: not again until an edit
+    bool keeping = false;     // one in flight
     uint32_t lastKeep = 0;
     lv_obj_t* zero = nullptr;  // a kept-alive number's way back to 0
     lv_obj_t* eye = nullptr;   // a secret field's: shows what is typed, hides it again
@@ -3921,7 +3922,7 @@ void LvglUi::keepAlive(uint32_t now) {
     if (offline_ || !online_) return;
     for (auto& bp : bound_) {
         Bound& b = *bp;
-        if (!b.item || !b.item->keepalive || b.stalled || b.pending > 0 || b.draft || b.forAction || !b.control) continue;
+        if (!b.item || !b.item->keepalive || b.stalled || b.keeping || b.pending > 0 || b.draft || b.forAction || !b.control) continue;
         if (b.item->isAction() || now - b.lastKeep < b.item->keepalive) continue;
         if (lv_obj_has_state(b.control, LV_STATE_DISABLED) || typing_ == &b) continue;
         bool shown = true;
@@ -3935,9 +3936,13 @@ void LvglUi::keepAlive(uint32_t now) {
         std::weak_ptr<int> alive = alive_;
         uint32_t gen = gen_;
         size_t index = b.index;
-        client_.set(b.item->path, json, [this, alive, gen, index](Status s, JsonVariantConst) {
-            if (alive.expired() || gen != gen_ || s == Status::Ok) return;
-            bound_[index]->stalled = true;
+        // The next waits for this one's answer, as a hold's repeats do:
+        // through a slow gateway they would pile up past its maxPending, and
+        // the write that stops the motor be refused.
+        b.keeping = client_.set(b.item->path, json, [this, alive, gen, index](Status s, JsonVariantConst) {
+            if (alive.expired() || gen != gen_) return;
+            bound_[index]->keeping = false;
+            if (s != Status::Ok) bound_[index]->stalled = true;
         });
     }
 }
