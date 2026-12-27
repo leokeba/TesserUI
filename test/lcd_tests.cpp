@@ -1970,4 +1970,36 @@ TEST(lcd_timed_out_subscription_is_given_back) {
     CHECK_EQ(r.client.count("unsub /lamp"), size_t(1));
 }
 
+// A double holds integers up to 2^53 only: a serial number shown and
+// confirmed as it was, or with its last digit changed, was written rounded.
+TEST(lcd_64_bit_integers_stay_exact) {
+    struct Ids {
+        tesser::Api api;
+        uint64_t serial = 18446744073709551613ull;
+        int64_t offset = -9007199254740993;
+        Ids() {
+            auto& m = api.object("ids");
+            m.value("serial", serial);
+            m.value("offset", offset);
+        }
+    };
+    SlowRig<Ids> r;
+    r.open("/ids");
+    auto enter = [&](const char* name, const char* shown, const char* typed) {
+        // Between its buttons.
+        lv_obj_t* box = r.screen.control(name);
+        lv_obj_t* f = box ? lv_obj_get_child(box, 1) : nullptr;
+        CHECK(f && lv_obj_check_type(f, &lv_textarea_class));
+        if (!f) return;
+        CHECK_EQ(std::string(lv_textarea_get_text(f)), std::string(shown));
+        lv_textarea_set_text(f, typed);
+        lv_obj_send_event(f, LV_EVENT_READY, nullptr);
+        r.screen.run(100, r.each);
+    };
+    enter("Serial", "18446744073709551613", "18446744073709551615");
+    CHECK(r.node.serial == 18446744073709551615ull);
+    enter("Offset", "-9007199254740993", "-9007199254740995");
+    CHECK(r.node.offset == -9007199254740995);
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

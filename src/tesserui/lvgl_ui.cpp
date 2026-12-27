@@ -33,6 +33,15 @@ std::string jsonString(std::string_view s) {
     return out;
 }
 
+// The integers a double holds exactly go to 2^53.
+constexpr double kMaxExact = 9007199254740991.0;
+
+// Digits JSON takes as they are, with a sign or not.
+bool integerText(const char* s) {
+    if (*s == '-') s++;
+    return *s >= '1' && *s <= '9' && s[strspn(s, "0123456789")] == '\0';
+}
+
 std::string numberJson(const Item& item, double v) {
     char buf[40];
     if (item.type == NodeType::Integer) {
@@ -2314,7 +2323,7 @@ lv_obj_t* LvglUi::control(Bound& b, lv_obj_t* parent, Widget w) {
             c = lv_textarea_create(box);
             lv_textarea_set_one_line(c, true);
             lv_textarea_set_accepted_chars(c, "0123456789.-");
-            lv_textarea_set_max_length(c, 16);
+            lv_textarea_set_max_length(c, 24);  // a 64-bit integer: a longer value would show cut
             lv_obj_set_width(c, m_.compact ? 60 : 76);
             lv_obj_set_style_pad_ver(c, m_.fieldPad, 0);
             if (!item.unit.empty() || !item.labels.empty()) b.unit = label(box, item.unit, false);
@@ -2530,6 +2539,8 @@ std::string LvglUi::controlJson(Bound& b) {
             char* end = nullptr;
             double v = strtod(t, &end);
             if (end == t) return std::string();
+            // Past 2^53 a double rounds an integer: its digits as they are.
+            if (item.type == NodeType::Integer && fabs(v) > kMaxExact && clampTo(item, v) == v && integerText(t)) return t;
             return numberJson(item, clampTo(item, v));
         }
         case Widget::Segmented: {
@@ -2685,6 +2696,7 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
             if (target == b.minus || target == b.plus) {
                 const char* t = lv_textarea_get_text(b.control);
                 double v = strtod(t, nullptr);
+                if (fabs(v) > kMaxExact) return;  // a step would round it
                 v = clampTo(item, v + (target == b.plus ? 1 : -1) * stepFor(item));
                 Item plain = item;
                 plain.unit.clear();
