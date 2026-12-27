@@ -161,3 +161,20 @@ test('a file dropped on a folder never opened asks before replacing', async ({ p
   await expect.poll(() => asked).toEqual(['Replace boot.log?']);
   expect(await page.evaluate(() => fetch('http://localhost:8091/api/files/file?filename=/logs/boot.log').then((r) => r.text()))).toBe(before);
 });
+
+// Its text isn't the file's: nothing to edit, or to save over it.
+test('a file that could not be read is not saved', async ({ page }) => {
+  const puts: string[] = [];
+  page.on('request', (r) => r.method() === 'PUT' && r.url().includes('/files/file') && puts.push(r.url()));
+  await page.route('**/api/files/file?filename=*', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ status: 504, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{"error":"timeout","message":"no answer"}' })
+      : route.continue(),
+  );
+  await open(page, '#/files/~/settings.json');
+  await expect(page.locator('.editor .error')).toHaveText(/no answer/);
+  await expect(page.locator('.editor textarea')).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(puts).toEqual([]);
+});

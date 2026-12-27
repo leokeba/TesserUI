@@ -51,9 +51,10 @@
     error = '';
     if (made) {
       const r = await transfer(session, path, null, () => {}, filename);
-      if (r.status !== 'ok') return void ((error = errorText(r, t)), (busy = false));
+      // Still busy: with nothing read, there is nothing to edit or save.
+      if (r.status !== 'ok') return void (error = errorText(r, t));
       const b = r.body as Blob;
-      if (b.size > 131072) return void ((error = t('Too large to edit here: download it.')), (busy = false));
+      if (b.size > 131072) return void (error = t('Too large to edit here: download it.'));
       saved = await b.text();
       if (saved.includes('\0') && !confirm(t('Open as text anyway?'))) return close();
     }
