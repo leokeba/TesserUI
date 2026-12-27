@@ -111,9 +111,9 @@ export class Session extends Schemas {
   nodeScripts = true;
   store: Store;
   subs: Subscriptions;
-  // The peers whose root was asked for, by advertised hash: each merge
-  // shows the page again.
-  private asked = new Set<string>();
+  // The peers whose root was asked for, by advertised hash, and the nodes
+  // whose /_ui was (tabs.ts): each merge shows the page again.
+  asked = new Set<string>();
 
   // A launcher talks to many nodes from one origin: each has its token.
   private tokenKey: string;
@@ -473,7 +473,8 @@ export class Session extends Schemas {
     await this.whoami();
     // Views first: they decide the landing page.
     await this.loadViews('/');
-    this.loaded = true;
+    // The connection went meanwhile: its return loads again.
+    if (this.views['/']) this.loaded = true;
   }
 
   // A node's views (DESIGN.md §8), at its /_ui; a remote node's are read
@@ -489,7 +490,9 @@ export class Session extends Schemas {
       this.views[node] = [];
       return;
     }
-    const r = await retry(() => this.client.request({ op: 'get', path: joinPath(node, '_ui') }), (r, attempt) => (r.status === 'busy' || r.status === 'timeout') && 500 * 2 ** attempt);
+    const r = await retry(() => this.client.request({ op: 'get', path: joinPath(node, '_ui') }), (r, attempt) => (r.status === 'busy' || r.status === 'timeout' || (r.status === 'disconnected' && this.state === 'open')) && 500 * 2 ** attempt);
+    // Not known, the connection gone: read again once it is back (load(), tabs.ts).
+    if (r.status === 'disconnected') return;
     if (r.status === 'ok' && isObject(r.body) && Array.isArray(r.body.pages)) this.views[node] = relocate(r.body.pages as unknown as ViewPage[], node);
     else this.views[node] = [];
   }

@@ -371,15 +371,14 @@ describe('a tab\'s /_ui read when the route moves mid-ensure (DESIGN §6.5)', ()
     // As App's tab effect does: home is derived from the route, and want
     // includes the shown node's /_ui plus the nodes whose root isn't read.
     let home = '/peers/a';
-    const asked = new Set<string>();
     const want = (h: string) => [h + '/_ui', ...s.tabs().slice(1).filter((p) => !s.schemaAt(p)?.tree && !s.isOffline(p))].filter((p) => p !== '//_ui');
-    const first = askTabs(s, () => home, home + '/_ui', want(home), asked);
+    const first = askTabs(s, () => home, home + '/_ui', want(home));
     for (let i = 0; i < 5 && !client.held.some((h) => h.req.path === '/peers/a' && h.req.depth === 1); i++) await tick();
     expect(client.held.map((h) => h.req.path)).toEqual(['/peers/a']);
     // The route moves to the other peer while the clicked node's ensure is
     // still waiting; the effect runs again for the new home.
     home = '/peers/b';
-    const second = askTabs(s, () => home, home + '/_ui', want(home), asked);
+    const second = askTabs(s, () => home, home + '/_ui', want(home));
     for (let i = 0; i < 5 && !client.held.some((h) => h.req.path === '/peers/b' && h.req.depth === 1); i++) await tick();
     expect(client.held.map((h) => h.req.path)).toEqual(['/peers/a', '/peers/b']);
     const reply = (path: string, body: Schema) => {
@@ -434,6 +433,85 @@ describe('a schema a transient refusal left missing (DESIGN §7.2)', () => {
     // The re-read landed: the schema is there, and the page below it draws.
     expect(await p).toBe(true);
     expect([reads, s.schemaAt('/a')?.children?.lamp?.type]).toEqual([2, 'boolean']);
+    s.close();
+  });
+});
+
+describe('a gateway read again (DESIGN §7.5)', () => {
+  // Its root, a peer with views, and the answers of both.
+  function gateway() {
+    vi.stubGlobal('location', Object.assign(new URL('http://elsewhere.local/'), { reload: vi.fn() }));
+    vi.stubGlobal('localStorage', new Memory());
+    const ui: Schema = { type: 'custom', ui: { hidden: true } } as Schema;
+    const root = (): Schema => ({ type: 'object', children: { _ui: ui, peers: { type: 'object', children: { a: { type: 'remote', online: true, schema: 'ha' } as Schema } } } });
+    const client = new FakeClient();
+    client.answer = (r: Request) => {
+      if (r.view === 'info') return { status: 'ok', body: { protocol: 2, hash: 'x', id: 'gw' } };
+      if (r.view === 'schema') return { status: 'ok', body: r.path === '/' ? root() : { type: 'object', label: 'A', children: { _ui: ui } } };
+      if (r.op === 'get' && r.path.endsWith('_ui')) return { status: 'ok', body: { pages: [{ id: r.path, items: [] }] } };
+      return { status: 'ok', body: null };
+    };
+    const s = new Session({ api: 'http://gw/api', ws: '/ws', transport: 'ws' });
+    (s as unknown as { use(c: FakeClient): void }).use(client);
+    return { s, client };
+  }
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await tick();
+  };
+
+  it("reads the shown peer's views again, not only its own", async () => {
+    const { s, client } = gateway();
+    client.state('open');
+    await settle();
+    const show = () => askTabs(s, () => '/peers/a', '/peers/a/_ui', ['/peers/a/_ui']);
+    await show();
+    expect(s.views['/peers/a']?.map((v) => v.id)).toEqual(['/peers/a/_ui']);
+    // Signing in or out (or a restart of the gateway) reads everything again.
+    client.close = () => client.state('down');
+    client.connect = () => client.state('open');
+    s.setToken('abc');
+    await settle();
+    expect(s.loaded).toBe(true);
+    await show();
+    expect(s.views['/peers/a']?.map((v) => v.id)).toEqual(['/peers/a/_ui']);
+    s.close();
+  });
+
+  it("reads a peer's views once connected again, when the connection went meanwhile", async () => {
+    const { s, client } = gateway();
+    client.state('open');
+    await settle();
+    const show = () => askTabs(s, () => '/peers/a', '/peers/a/_ui', ['/peers/a/_ui']);
+    const answer = client.answer!;
+    client.answer = (r) => (r.path === '/peers/a/_ui' ? undefined : answer(r));
+    const shown = show();
+    await settle();
+    client.reply('disconnected', null);
+    client.state('down');
+    await shown;
+    client.answer = answer;
+    client.state('open');
+    await settle();
+    await show();
+    expect(s.views['/peers/a']?.map((v) => v.id)).toEqual(['/peers/a/_ui']);
+    s.close();
+  });
+
+  it("isn't loaded when the connection goes before its views came", async () => {
+    const { s, client } = gateway();
+    const answer = client.answer!;
+    client.answer = (r) => (r.path === '/_ui' ? undefined : answer(r));
+    client.state('open');
+    await settle();
+    // As EnvelopeClient does: what is pending fails, then the state.
+    client.reply('disconnected', null);
+    client.state('down');
+    await settle();
+    client.answer = answer;
+    client.state('open');
+    await settle();
+    expect(s.loaded).toBe(true);
+    expect(s.views['/']?.map((v) => v.id)).toEqual(['/_ui']);
     s.close();
   });
 });

@@ -104,12 +104,11 @@
   // Remote nodes' labels are in their own root schemas, and their views at
   // their /_ui: each read once, a label once per advertised hash (a node
   // renamed advertises another).
-  const asked = new Set<string>();
   $effect(() => {
-    if (!tabs) return;
+    if (!tabs || session.state !== 'open') return;
     const ui = home + '/_ui';
     const want = [ui, ...nodes.filter((p) => !session.schemaAt(p)?.tree && !session.isOffline(p))].filter((p) => p !== '//_ui');
-    untrack(() => askTabs(session, () => home, ui, want, asked));
+    untrack(() => askTabs(session, () => home, ui, want));
   });
 
   const views = $derived(top === '/' ? session.views[home] : undefined);
