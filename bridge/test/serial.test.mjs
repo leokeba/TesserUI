@@ -25,12 +25,16 @@ async function echo() {
   await sleep(300);
   assert.equal(ws.readyState, WebSocket.OPEN);
   const reply = once(ws, 'message', { signal: AbortSignal.timeout(2000) });
-  ws.send('{"id":1,"body":"Sejour"}');
+  ws.send('{"id":1,"body":"Séjour"}');
   const [data] = await reply;
   ws.close();
   await sleep(100);
   return data.toString();
 }
+
+test('a character cut between two reads arrives whole', async () => {
+  assert.equal(await echo(), '{"id":1,"body":"Séjour"}');
+});
 
 test('a page gone while the port opens frees it', async () => {
   const ws = new WebSocket(url);

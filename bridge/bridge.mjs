@@ -26,6 +26,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { WebSocket, WebSocketServer } from 'ws';
 import pkg from './package.json' with { type: 'json' };
 import { contentType, fileOption } from './files.mjs';
@@ -392,8 +393,10 @@ async function serial(ws, path) {
   if (ws.readyState !== WebSocket.OPEN) return end();
   port.write('\n');  // opening resets most devkits: flush what the board got while booting
   let buf = '';
+  // A read may end in the middle of a character.
+  const text = new StringDecoder('utf8');
   port.on('data', (d) => {
-    buf += d.toString('utf8');
+    buf += text.write(d);
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, nl);
