@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeRecords, encodeQuery, proxiable } from '../mdns.mjs';
+import { decodeRecords, encodeQuery, ownPath, proxiable } from '../mdns.mjs';
 
 const name = (n) => Buffer.concat([...n.split('.').map((l) => Buffer.concat([Buffer.from([l.length]), Buffer.from(l)])), Buffer.from([0])]);
 const u16 = (v) => Buffer.from([v >> 8, v & 255]);
@@ -44,4 +44,11 @@ test('only private addresses are proxied, never this machine by loopback or link
   const own = ['127.0.0.1', '192.168.1.20', '169.254.7.7'];
   for (const host of ['192.168.1.59', '10.0.0.2', '172.16.0.1', '172.31.255.1', '169.254.1.2', '192.168.1.20']) assert.ok(proxiable(host, own), host);
   for (const host of ['127.0.0.1', '127.1.2.3', '0.0.0.0', '169.254.7.7', '8.8.8.8', '172.32.0.1', '224.0.0.251', 'tesser-a67c.local', 'localhost', '::1']) assert.ok(!proxiable(host, own), host);
+});
+
+test("a TXT record's paths stay on its host", () => {
+  assert.equal(ownPath('/api'), '/api');
+  assert.equal(ownPath('/ws'), '/ws');
+  // http://192.168.1.5:80 + this is a URL of 127.0.0.1.
+  for (const p of ['@127.0.0.1:9000/', '1@localhost/', 'api', '', undefined, true]) assert.equal(ownPath(p), null, String(p));
 });

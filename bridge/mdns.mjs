@@ -141,6 +141,10 @@ export function proxiable(host, own = Object.values(os.networkInterfaces()).flat
   return a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
 }
 
+// The path of a node's API or WebSocket, from its TXT record: with anything
+// else in front ("@127.0.0.1:9000/"), the URL would name another host.
+export const ownPath = (path) => (/^\/[^\s#?]*$/.test(path) ? path : null);
+
 function interfaces() {
   return Object.values(os.networkInterfaces())
     .flat()

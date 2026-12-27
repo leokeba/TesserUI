@@ -30,7 +30,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { WebSocket, WebSocketServer } from 'ws';
 import pkg from './package.json' with { type: 'json' };
 import { contentType, fileOption } from './files.mjs';
-import { browse, proxiable } from './mdns.mjs';
+import { browse, ownPath, proxiable } from './mdns.mjs';
 import { latestReleases, manifest } from './releases.mjs';
 
 const args = process.argv.slice(2);
@@ -93,7 +93,7 @@ async function discover() {
   try {
     for (const s of await browse()) {
       if (!proxiable(s.host)) continue;
-      addNode({ name: s.instance, host: s.host, port: s.port, api: s.txt.api || '/api', ws: s.txt.ws || null, via: 'mdns', hostname: s.target, ...(s.txt.id && { device: s.txt.id }) });
+      addNode({ name: s.instance, host: s.host, port: s.port, api: ownPath(s.txt.api) ?? '/api', ws: ownPath(s.txt.ws), via: 'mdns', hostname: s.target, ...(s.txt.id && { device: s.txt.id }) });
     }
   } catch (e) {
     console.error('mdns:', e.message);
