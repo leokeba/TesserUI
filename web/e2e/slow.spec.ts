@@ -73,3 +73,34 @@ test('a list and flags are not written before their values are read', async ({ p
     { path: '/box/names', body: ['a', 'b', ''] },
   ]);
 });
+
+test('a form keeps a field edited while its patch is in flight', async ({ page }) => {
+  const api = await node(
+    page,
+    {
+      target: {
+        type: 'object',
+        ui: { form: true },
+        children: { a: { type: 'string', writable: true }, b: { type: 'string', writable: true }, go: { type: 'action' } },
+      },
+    },
+    { target: { a: 'x', b: 'y' } },
+  );
+  await page.goto(url);
+  const a = page.locator('#t_box_target_a');
+  const b = page.locator('#t_box_target_b');
+  await expect(b).toHaveValue('y');
+  await a.fill('new');
+  await a.blur();
+  const writes = gate();
+  api.writes = writes.shut;
+  await page.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect.poll(() => api.sets.length).toBe(1);
+  await b.fill('later');
+  await b.blur();
+  writes.open();
+  await expect(page.getByText('1 modified')).toBeVisible();
+  await expect(b).toHaveValue('later');
+  await page.getByRole('button', { name: 'Go', exact: true }).click();
+  await expect.poll(() => api.sets[1]?.body).toEqual({ b: 'later', go: null });
+});

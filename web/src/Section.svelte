@@ -74,10 +74,12 @@
       patch[submitAction.name] = submitAction.value ?? null;
     }
     busy = true;
+    const sent = { ...draft.values };
     const r = await store.call(sec.path, patch);
     busy = false;
     if (r.status !== 'ok') return;
-    draft.values = {};
+    // A field edited since stays in the draft.
+    for (const p in sent) if (draft.values[p] === sent[p]) delete draft.values[p];
     if (isObject(r.body)) {
       // The reply is the patch read back; actions read back as null.
       if (submitAction) delete r.body[submitAction.name];
