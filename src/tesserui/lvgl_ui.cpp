@@ -2827,6 +2827,9 @@ void LvglUi::write(Bound& b, const std::string& json) {
             connection(true);
             // The reply is the value read back (section 7.4).
             if (bb.pending == 0) setValueAt(path, body);
+            // back() was called and the page goes at LVGL's next pass: its
+            // route is gone already.
+            if (showPending_ || route_.empty()) return;
             // A keyed element renamed: its page is at its new key now.
             Route& r = route_.back();
             if (!r.keyField.empty() && path == r.path + "/" + r.keyField && body.is<const char*>()) {

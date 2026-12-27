@@ -1922,4 +1922,20 @@ TEST(lcd_hold_ends_with_its_page) {
     r.screen.release();
 }
 
+// back() from the application's code: the page goes at LVGL's next pass, and
+// a reply may come first.
+TEST(lcd_reply_between_back_and_the_menu) {
+    SlowRig<Node> r;
+    r.open("/lamp");
+    r.client.path = "/lamp/on";
+    r.screen.tap(r.screen.control("On"), r.each);
+    CHECK_EQ(r.client.held.size(), size_t(1));
+    r.client.answer();
+    r.ui.back();
+    r.ui.loop();
+    r.screen.run(300, r.each);
+    CHECK(r.node.on);
+    CHECK(r.ui.current().empty());
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }
