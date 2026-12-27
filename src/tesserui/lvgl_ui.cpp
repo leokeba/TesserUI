@@ -384,10 +384,7 @@ LvglUi::~LvglUi() {
     if (retryTimer_) lv_timer_delete(retryTimer_);
     if (pollTimer_) lv_timer_delete(pollTimer_);
     if (menuTimer_) lv_timer_delete(menuTimer_);
-    for (auto& b : bound_) {
-        if (b->hold) lv_timer_delete(b->hold);
-        if (b->release) lv_timer_delete(b->release);
-    }
+    endHolds();
     if (screen_) lv_obj_clean(screen_);
     if (toast_) lv_obj_delete(toast_);
     if (msgbox_) lv_msgbox_close(msgbox_);
@@ -928,11 +925,21 @@ void LvglUi::clearPage() {
     listEditable_ = false;
 }
 
-void LvglUi::clearContent() {
+// The buttons go: one held, or whose release is to be sent again, is released
+// first (section 7.4), or the device would stop only at its timeout.
+void LvglUi::endHolds() {
     for (auto& b : bound_) {
+        if (!b->hold && !b->release) continue;
         if (b->hold) lv_timer_delete(b->hold);
         if (b->release) lv_timer_delete(b->release);
+        b->hold = nullptr;
+        b->release = nullptr;
+        if (!offline_) client_.set(b->item->path, "false", [](Status, JsonVariantConst) {});
     }
+}
+
+void LvglUi::clearContent() {
+    endHolds();
     if (content_) lv_obj_clean(content_);
     lv_group_remove_all_objs(group_);
     firstFocus_ = nullptr;

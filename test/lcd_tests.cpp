@@ -1909,4 +1909,17 @@ TEST(lcd_hold_ends_when_disabled) {
     CHECK_EQ(r.client.count("/motor/jog true"), calls);
 }
 
+// Leaving the page releases it (section 7.4).
+TEST(lcd_hold_ends_with_its_page) {
+    SlowRig<Motor> r;
+    r.open("/motor");
+    r.press("Jog");
+    r.screen.run(400, r.each);
+    CHECK(r.node.jogging);
+    r.ui.back();
+    r.screen.run(400, r.each);
+    CHECK(!r.node.jogging);
+    r.screen.release();
+}
+
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

@@ -166,6 +166,7 @@ private:
     void showPage();
     void clearPage();
     void clearContent();
+    void endHolds();
     void drawMenu(const std::vector<model::MenuEntry>& menu, const std::string& home, const std::string& root);
     void refreshMenu();
     void schema(const std::string& path, int depth, SchemaHandler done);
