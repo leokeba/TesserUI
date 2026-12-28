@@ -98,7 +98,8 @@ std::string resolvePath(std::string_view path, std::string_view base, std::strin
 // literal, or a string equals it unquoted. An absent value fails.
 bool holds(const Condition& c, JsonVariantConst value);
 
-enum class ItemKind : uint8_t { Leaf, Section, Link };
+// Text: a view's paragraph (section 8), its label.
+enum class ItemKind : uint8_t { Leaf, Section, Link, Text };
 
 // Access levels (TesserAPI section 13.1), ordered; None: not given.
 enum class Access : uint8_t { None, Public, User, Admin };
@@ -266,6 +267,56 @@ bool hasOwnItems(JsonObjectConst schema);
 // its node's root for conditions.
 Item buildLeaf(std::string_view name, std::string_view path, JsonObjectConst schema, std::string_view parent,
                std::string_view root = "/", Access above = Access::None);
+
+// ---- Views (section 8) -----------------------------------------------------
+
+// A view page, flattened for a narrow screen: its rows stacked, its cards one
+// after the other. Built part by part, each from its own schema read, so that
+// no schema larger than a part's is held.
+struct ViewPart {
+    enum class Kind : uint8_t { Node, Text, Each };
+    Kind kind = Kind::Node;
+    std::string path;   // the node, or the object whose children Each repeats for
+    std::string label;  // Text: the paragraph; else the label an Each gave
+    std::string doc;    // the item (hints), or the one Each repeats, as JSON
+    int card = -1;      // in View::cards; -1: none
+};
+struct View {
+    struct Card {
+        std::string label;
+        bool single = false;  // one subtree: it is the card
+        int at = -1;          // in the page's cards, once it has something
+    };
+    struct Watch {
+        std::string path;
+        int depth;
+    };
+    std::string label;
+    std::string node;  // whose view it is: its paths are below it
+    std::vector<ViewPart> parts;
+    std::vector<Card> cards;
+    std::vector<Watch> watched;  // what it shows, for viewSubs()
+    int loose = -1;              // the page's card taking items outside cards
+};
+// The menu entries of a node's views: `ui` is its /_ui, `node` its path.
+std::vector<MenuEntry> viewEntries(JsonObjectConst ui, std::string_view node);
+// Splits "<node>/_ui/<id>"; false if it isn't a view's path.
+bool viewPath(std::string_view path, std::string& node, std::string& id);
+bool readView(JsonObjectConst ui, std::string_view node, std::string_view id, View& out);
+// Replaces the Each at `i` by its item for each child in `schema`. Remote
+// nodes among them are added to `remotes`.
+void expandEach(View& view, size_t i, JsonObjectConst schema, std::vector<std::string>& remotes);
+// Adds part `i` to the page, from its schema (null: it couldn't be read).
+// `root`: the node it belongs to.
+void addViewPart(Page& page, View& view, size_t i, JsonObjectConst schema, std::string_view root);
+// One subscription per node involved, at the deepest path covering what the
+// view shows of it, with the children it shows as keys.
+struct ViewSub {
+    std::string path;
+    std::string keys;  // empty: all
+    int depth = 0;     // -1: unlimited
+};
+std::vector<ViewSub> viewSubs(const View& view, const std::vector<std::string>& remotes);
 
 // The schema below `root` at `path` (relative to it), crossing nothing.
 JsonObjectConst schemaAt(JsonObjectConst root, std::string_view path);

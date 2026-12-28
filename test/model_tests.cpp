@@ -74,6 +74,9 @@ void write(JsonObject o, const Item& i) {
             o["online"] = i.online;
             if (!i.summary.empty()) o["summary"] = i.summary;
             return;
+        case ItemKind::Text:
+            o["kind"] = "text";
+            return;
         case ItemKind::Leaf:
             break;
     }
@@ -176,7 +179,7 @@ void project(JsonVariant v) {
     }
 }
 
-// View pages aren't in this model yet (section 8).
+// The menu's view pages are viewEntries(), not buildMenu().
 void dropViews(JsonArray menu) {
     for (size_t i = menu.size(); i-- > 0;) {
         const char* href = menu[i]["href"];
@@ -244,7 +247,7 @@ void golden(const char* name) {
     if (err) check::fail(__FILE__, __LINE__, std::string(name) + ".model.json: " + err.c_str());
     JsonObjectConst schema = fixture["schema"];
     project(expected.as<JsonVariant>());
-    // Views (section 8) aren't in this model yet.
+    // Views (section 8) are flattened here: compared by goldenViews().
     expected.remove("views");
     dropViews(expected["menu"]);
 
@@ -269,6 +272,170 @@ void golden(const char* name) {
 TEST(model_golden_testfw) { golden("testfw"); }
 TEST(model_golden_demo) { golden("demo"); }
 TEST(model_golden_motors) { golden("motors"); }
+
+namespace {
+
+// What a golden view shows, without its cards and rows: each item's model.
+void viewItems(JsonArrayConst items, JsonArray out) {
+    for (JsonObjectConst i : items) {
+        if (i["item"].is<JsonObjectConst>()) out.add(i["item"]);
+        if (i["items"].is<JsonArrayConst>()) viewItems(i["items"], out);
+    }
+}
+
+// A view of the fixture built as the renderer does, part by part.
+Page viewPage(JsonObjectConst schema, View& view, std::vector<std::string>& remotes) {
+    Page page;
+    page.path = "/";
+    for (size_t i = 0; i < view.parts.size();) {
+        const ViewPart& p = view.parts[i];
+        JsonObjectConst s = schemaAt(schema, p.path);
+        if (p.kind == ViewPart::Kind::Each) {
+            expandEach(view, i, s, remotes);
+            continue;
+        }
+        addViewPart(page, view, i++, s, "/");
+    }
+    return page;
+}
+
+JsonDocument parsed(const char* json) {
+    JsonDocument d;
+    CHECK(!deserializeJson(d, json));
+    return d;
+}
+
+}  // namespace
+
+// The demo's overview: each item is the web model's, in the same order.
+TEST(model_views_match_the_web) {
+    JsonDocument fixture, golden;
+    deserializeJson(fixture, readFile(fixturePath("demo.json")), DeserializationOption::NestingLimit(64));
+    deserializeJson(golden, readFile(fixturePath("demo.model.json")), DeserializationOption::NestingLimit(64));
+    project(golden.as<JsonVariant>());
+    std::vector<MenuEntry> entries = viewEntries(fixture["views"], "/");
+    CHECK_EQ(entries.size(), 3u);
+    CHECK_EQ(entries[0].path, "/_ui/overview");
+    CHECK_EQ(entries[0].label, "Overview");
+    size_t compared = 0;
+    for (JsonObjectConst v : golden["views"].as<JsonArrayConst>()) {
+        View view;
+        CHECK(readView(fixture["views"], "/", v["id"].as<const char*>(), view));
+        std::vector<std::string> remotes;
+        Page page = viewPage(fixture["schema"], view, remotes);
+        JsonDocument want, ours;
+        viewItems(v["items"], want.to<JsonArray>());
+        JsonArray got = ours.to<JsonArray>();
+        for (const Item& card : page.cards) {
+            if (card.path != "/") {
+                write(got.add<JsonObject>(), card);  // a subtree is its card
+                continue;
+            }
+            for (const Item& i : card.items) {
+                if (i.kind != ItemKind::Text) write(got.add<JsonObject>(), i);
+            }
+        }
+        // The web leaves out the label of an element its card titles.
+        for (JsonObject o : want.as<JsonArray>()) {
+            if (o["label"] == "") o.remove("label");
+        }
+        for (size_t i = 0; i < got.size() && i < want.size(); i++) {
+            if (want[i]["label"].isUnbound()) got[i].remove("label");
+        }
+        std::string why;
+        if (!same(ours.as<JsonVariantConst>(), want.as<JsonVariantConst>(), v["id"].as<const char*>(), why)) {
+            check::fail(__FILE__, __LINE__, why);
+        }
+        compared += want.size();
+    }
+    CHECK(compared >= 5u);
+}
+
+TEST(model_view_paths) {
+    std::string node, id;
+    CHECK(viewPath("/_ui/field", node, id));
+    CHECK_EQ(node, "/");
+    CHECK_EQ(id, "field");
+    CHECK(viewPath("/peers/lamp/_ui/porch", node, id));
+    CHECK_EQ(node, "/peers/lamp");
+    CHECK(!viewPath("/_ui", node, id));
+    CHECK(!viewPath("/sys/network", node, id));
+}
+
+// Cards, rows, text, hints over the schema's, and what can't be read.
+TEST(model_view_cards) {
+    JsonDocument schema = parsed(
+        R"({"type":"object","children":{"a":{"type":"number","unit":"V"},"b":{"type":"integer","writable":true},
+            "o":{"type":"object","label":"O","children":{"x":{"type":"number"}}},
+            "p":{"type":"object","children":{"y":{"type":"boolean","writable":true}}}}})");
+    JsonDocument ui = parsed(
+        R"({"pages":[{"id":"mainPage","items":[
+            {"row":[{"widget":"gauge","path":"/a","min":0,"max":12,"unit":"kV","label":"Volts"},{"node":"/b"}]},
+            {"text":"Some **bold** text"},
+            {"card":"Named","items":[{"node":"/o"}]},
+            {"node":"/b"},
+            {"card":"Mixed","items":[{"node":"/a"},{"node":"/p"},{"node":"/gone"}]},
+            {"node":"/p","label":"Mine"}]}]})");
+    View view;
+    CHECK(!readView(ui.as<JsonObjectConst>(), "/", "other", view));
+    CHECK(readView(ui.as<JsonObjectConst>(), "/", "mainPage", view));
+    CHECK_EQ(view.label, "Main page");
+    std::vector<std::string> remotes;
+    Page page = viewPage(schema.as<JsonObjectConst>(), view, remotes);
+    CHECK_EQ(page.cards.size(), 5u);
+    if (page.cards.size() != 5) return;
+    CHECK_EQ(page.cards[0].label, "");
+    CHECK_EQ(page.cards[0].items.size(), 3u);
+    const Item& gauge = page.cards[0].items[0];
+    CHECK(gauge.widget == Widget::Gauge && gauge.hasMax && gauge.max == 12);
+    CHECK_EQ(gauge.label, "Volts");
+    CHECK(gauge.unit == "kV");
+    CHECK(page.cards[0].items[2].kind == ItemKind::Text);
+    CHECK_EQ(page.cards[0].items[2].label, "Some bold text");
+    CHECK_EQ(page.cards[1].label, "Named");  // the subtree is the card
+    CHECK_EQ(page.cards[1].path, "/o");
+    CHECK_EQ(page.cards[2].items.size(), 1u);  // after a card, another one
+    CHECK_EQ(page.cards[3].label, "Mixed");
+    CHECK_EQ(page.cards[3].items.size(), 3u);
+    CHECK_EQ(page.cards[3].items[1].level, 2);
+    CHECK_EQ(page.cards[3].items[2].label, "Gone: unavailable");
+    CHECK_EQ(page.cards[4].label, "Mine");
+    std::vector<ViewSub> subs = viewSubs(view, remotes);
+    CHECK_EQ(subs.size(), 1u);
+    CHECK_EQ(subs[0].path, "/");
+    CHECK_EQ(subs[0].keys, "a,b,o,p");
+    CHECK_EQ(subs[0].depth, 2);
+}
+
+// A peer's view names its own paths; one subscription for each node shown.
+TEST(model_view_nodes) {
+    JsonDocument ui = parsed(R"({"pages":[{"id":"v","items":[{"each":"/peers","item":{"node":"$/lamp/on"}},{"node":"/lamp"}]}]})");
+    View view;
+    CHECK(readView(ui.as<JsonObjectConst>(), "/peers/far", "v", view));
+    CHECK_EQ(view.parts[0].path, "/peers/far/peers");
+    CHECK_EQ(view.parts[1].path, "/peers/far/lamp");
+
+    CHECK(readView(ui.as<JsonObjectConst>(), "/", "v", view));
+    JsonDocument peers = parsed(R"({"type":"object","children":{"p1":{"type":"remote","label":"One"},"p2":{"type":"remote"}}})");
+    std::vector<std::string> remotes;
+    expandEach(view, 0, peers.as<JsonObjectConst>(), remotes);
+    CHECK_EQ(remotes.size(), 2u);
+    CHECK_EQ(view.parts.size(), 3u);
+    CHECK_EQ(view.parts[0].path, "/peers/p1/lamp/on");
+    CHECK_EQ(view.parts[0].label, "One");
+    CHECK_EQ(view.parts[1].label, "p2");
+    JsonDocument on = parsed(R"({"type":"boolean","writable":true,"ui":{"visibleWhen":"../ready=true"}})");
+    JsonDocument lamp = parsed(R"({"type":"object","children":{"on":{"type":"boolean"}}})");
+    Page page;
+    page.path = "/";
+    addViewPart(page, view, 0, on.as<JsonObjectConst>(), "/peers/p1");
+    addViewPart(page, view, 1, JsonObjectConst(), "/peers/p2");
+    addViewPart(page, view, 2, lamp.as<JsonObjectConst>(), "/");
+    std::vector<ViewSub> subs = viewSubs(view, remotes);
+    CHECK_EQ(subs.size(), 2u);
+    CHECK_EQ(subs[1].path, "/lamp");
+    CHECK_EQ(subs[1].depth, 1);
+}
 
 TEST(model_humanize) {
     CHECK_EQ(humanize("brightnessMax"), "Brightness max");

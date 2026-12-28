@@ -796,7 +796,9 @@ void lvglTask() {
 - **Keep-alives** (`ui.keepalive`, §7.4): a value other than 0 or `false` is re-sent every `keepalive` ms while its control is shown (not in a closed group), enabled, not being edited, and the node online and connected, as on the web, whoever set it; a refusal stops it until the next edit. A kept-alive number has a "0" button.
 - **Text the font lacks:** labels, values, titles and options go through the UI's font: a character it has no glyph for becomes an ASCII look-alike (− and dashes `-`, curly quotes, `…` `...`, `×` `x`, `µ` `u`, accented Latin letters their letter), so `"Jog −"` doesn't show a box. A font with them (`ui.font()`) keeps them. Text fields are left as they are: their value is the device's.
 - **Connection:** the header's dot turns red after a request times out, green with the next answer.
-- *(later)*: views (§8), reordering rows (`ui.reorder`), signing out, the string arena of §10.2 (descriptors hold their strings for now), and memory checked per page on target.
+- **Views** (§8): the first entries of a node's menu, this one's or a peer's (`#<node>/_ui/<id>`), read from its `/_ui` when its schema has one, again after a `busy` or a timeout (0.5, 1, 2, 4 s). A view is a page like the others, flattened for a narrow screen: its rows are stacked, its cards follow one another, items outside cards share an untitled one, and `**bold**` is plain. Its parts' schemas are read one at a time (`depth` 3; an `each`'s object at 1), so the heap never holds more than one. One subscription per node shown, three at most, the others read once a second; the page's values are the node's own tree with its peers' behind it. An item that can't be read says "unavailable"; custom elements are "web only".
+  - Not done yet: a peer that goes offline while a view shows it keeps its last values (its writes fail with a toast), and a level an item's ancestors require isn't known, so its control stays enabled and the node refuses.
+- *(later)*: reordering rows (`ui.reorder`), signing out, the string arena of §10.2 (descriptors hold their strings for now), and memory checked per page on target.
 
 ## 11. Testing
 

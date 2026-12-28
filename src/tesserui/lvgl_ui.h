@@ -171,6 +171,15 @@ private:
     void showMenu();
     void showNodeMenu();
     void showPage();
+    void drawPage();
+    // Views (section 8): a node's entries, read from its /_ui (again after a
+    // refusal that may pass), then a view's page, a part at a time.
+    void readViews(const std::string& node, int attempt, std::function<void(std::vector<model::MenuEntry>)> done);
+    void rootRead();
+    void showView(const std::string& node, const std::string& id);
+    void nextPart();
+    // The node something on the page belongs to, as a route has it.
+    std::string rootOf(std::string_view path) const;
     void clearPage();
     void clearContent();
     void endHolds();
@@ -183,15 +192,28 @@ private:
     static bool same(const std::vector<model::MenuEntry>& a, const std::vector<model::MenuEntry>& b);
     void message(const char* text, bool retry);
     void setTitle(const std::string& title);
-    // The query for the current page, and its path (an element's list, whole,
-    // instead of the page's own path): the shared part of subscribe() and poll().
-    tesser::Query pageQuery(std::string& path) const;
+    // What the page subscribes to: one part, or a view's, one for each node
+    // it shows. An element's page has its list, whole.
+    struct Part {
+        std::string path;
+        std::string keys;  // empty: all
+        int depth = 0;     // tesser::Query::kUnlimited
+        bool subscribed = false;
+        bool polled = false;   // no subscription to be had: read once a second
+        bool retry = false;    // subscribed again in a while
+        bool reading = false;  // a poll's read is in flight
+    };
+    void pageParts();
+    static tesser::Query partQuery(const Part& part);
     void subscribe();
-    void poll();
+    void subscribe(size_t part);
+    void pollLater(size_t part);
+    void poll();  // every part
+    void poll(size_t part);
     void unsubscribe();
     void onNotification(JsonObjectConst envelope);
     void apply(std::string_view path, JsonVariantConst body);
-    void setValues(JsonVariantConst body);
+    void setValues(JsonVariantConst body, const std::string& at);
     static void applyTo(JsonDocument& doc, const std::string& at, std::string_view path, JsonVariantConst body);
 
     // Rendering
@@ -342,6 +364,7 @@ private:
     std::string rootLabel_;
     bool rootLoaded_ = false;
     std::vector<model::MenuEntry> menu_;
+    std::vector<model::MenuEntry> views_;  // of those, its views
     bool menuShown_ = false;  // the menu is the start screen (more than one entry)
     std::vector<Route> route_;
     std::string empty_;
@@ -352,8 +375,13 @@ private:
     model::Page page_;
     JsonDocument values_;
     bool hasValues_ = false;
-    std::string subscribed_;  // the path subscribed to, if any
-    bool polling_ = false;    // a poll's read is in flight
+    std::string subscribed_;  // the menu's subscription, if any
+    std::vector<Part> parts_;  // the page's
+    std::unique_ptr<model::View> view_;  // the page is a view
+    size_t viewAt_ = 0;                  // its part being read
+    std::vector<std::string> remotes_;   // the remote nodes a view may show
+    lv_timer_t* viewTimer_ = nullptr;    // reads /_ui again
+    std::function<void()> viewRetry_;
     bool watching_ = false;   // the subscription is the menu's, for nodes coming and going
     bool refreshing_ = false;
     lv_timer_t* menuTimer_ = nullptr;

@@ -1240,6 +1240,69 @@ TEST(lcd_peer_opens_on_its_menu) {
     CHECK(g.ui.current().empty());
 }
 
+// Views (section 8): first in the menu, their items from several nodes.
+TEST(lcd_view_shows_several_nodes) {
+    Gateway g;
+    g.tap("Overview");
+    CHECK_EQ(g.ui.current(), "/_ui/overview");
+    CHECK(!g.ui.loading());
+    CHECK(g.screen.label("Power") != nullptr);
+    CHECK(g.screen.label("Motor") != nullptr);
+    CHECK(g.screen.label("Live values from every node.") != nullptr);
+    // This node's values, live.
+    g.demo.temperature = 30.5f;
+    g.demo.api.changed("/sensors/temperature");
+    g.screen.run(400, g.each);
+    lv_obj_t* t = g.screen.label("Temperature");
+    CHECK(t != nullptr);
+    if (t) CHECK_EQ(std::string(lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(t), -1))), "30.5 °C");
+    // A peer's: its switch follows it, and writes to it.
+    lv_obj_t* sw = g.screen.control("porch-lamp");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    bool was = g.demo.porch.on;
+    CHECK_EQ(lv_obj_has_state(sw, LV_STATE_CHECKED), was);
+    lv_obj_scroll_to_view_recursive(sw, LV_ANIM_OFF);
+    g.screen.tap(sw, g.each);
+    g.screen.run(400, g.each);
+    CHECK_EQ(g.demo.porch.on, !was);
+    g.demo.porch.on = was;
+    g.demo.porch.api.changed("/lamp/on");
+    g.screen.run(800, g.each);
+    CHECK_EQ(lv_obj_has_state(sw, LV_STATE_CHECKED), was);
+    // A node that is off, or without such a path.
+    CHECK(g.screen.label("kitchen-lamp: unavailable") != nullptr);
+    CHECK(g.screen.label("heliostat-3: unavailable") != nullptr);
+    // Leaving gives every subscription back.
+    g.ui.back();
+    g.screen.run(400, g.each);
+    CHECK(g.ui.current().empty());
+    CHECK(g.screen.label("Overview") != nullptr);
+}
+
+// A peer's own views come first in its menu; their paths are the peer's.
+TEST(lcd_view_of_a_peer) {
+    Gateway g;
+    g.tap("porch-lamp");
+    g.tap("Porch");
+    CHECK_EQ(g.ui.current(), "/peers/porch-lamp/_ui/porch");
+    lv_obj_t* sw = g.screen.control("On");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    bool was = g.demo.porch.on;
+    g.screen.tap(sw, g.each);
+    g.screen.run(400, g.each);
+    CHECK_EQ(g.demo.porch.on, !was);
+}
+
+// A view that is gone (firmware updated) says so.
+TEST(lcd_view_unknown) {
+    Gateway g;
+    g.ui.open("/_ui/gone");
+    g.screen.run(300, g.each);
+    CHECK(g.screen.label("Retry") != nullptr);
+}
+
 TEST(lcd_menu_follows_peers) {
     Gateway g;
     CHECK(!g.online("kitchen-lamp"));

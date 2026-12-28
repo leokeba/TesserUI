@@ -26,6 +26,7 @@ constexpr size_t kInlineRows = 16;
 constexpr size_t kBuildReserve = 20 * 1024;
 constexpr size_t kPageRows = 64;
 constexpr uint32_t kRetryMs = 5000;
+constexpr size_t kMaxParts = 3;  // a view's subscriptions: 4 with the events' (section 7.3)
 constexpr uint32_t kPollMs = 1000;
 
 std::string jsonString(std::string_view s) {
@@ -392,11 +393,12 @@ LvglUi::~LvglUi() {
     alive_.reset();
     if (showPending_) lv_async_call_cancel(onShow, this);
     client_.onNotification(nullptr);
-    if (!subscribed_.empty()) client_.unsubscribe(subscribed_);
-    if (!eventsPath_.empty() && eventsPath_ != subscribed_) client_.unsubscribe(eventsPath_);
+    unsubscribe();
+    if (!eventsPath_.empty()) client_.unsubscribe(eventsPath_);
     if (retryTimer_) lv_timer_delete(retryTimer_);
     if (pollTimer_) lv_timer_delete(pollTimer_);
     if (menuTimer_) lv_timer_delete(menuTimer_);
+    if (viewTimer_) lv_timer_delete(viewTimer_);
     endHolds();
     if (screen_) lv_obj_clean(screen_);
     if (toast_) lv_obj_delete(toast_);
@@ -845,13 +847,51 @@ void LvglUi::loadRoot() {
         const char* label = sch["label"];
         rootLabel_ = label ? label : "Device";
         menu_ = model::buildMenu(sch, root_);
-        rootLoaded_ = true;
-        route_.clear();
-        // A single entry is the start page itself.
-        menuShown_ = entries(menu_) > 1;
-        if (!menuShown_) route_.push_back(Route::to(only(menu_, root_), ""));
-        show();
+        views_.clear();
+        if (sch["children"]["_ui"].isNull()) {
+            rootRead();
+            return;
+        }
+        // Its views come first (section 8).
+        readViews(root_, 0, [this](std::vector<model::MenuEntry> found) {
+            views_ = std::move(found);
+            menu_.insert(menu_.begin(), views_.begin(), views_.end());
+            rootRead();
+        });
     });
+}
+
+void LvglUi::rootRead() {
+    rootLoaded_ = true;
+    route_.clear();
+    // A single entry is the start page itself.
+    menuShown_ = entries(menu_) > 1;
+    if (!menuShown_) route_.push_back(Route::to(only(menu_, root_), ""));
+    show();
+}
+
+void LvglUi::readViews(const std::string& node, int attempt, std::function<void(std::vector<model::MenuEntry>)> done) {
+    std::weak_ptr<int> alive = alive_;
+    uint32_t gen = gen_;
+    bool sent = client_.get(model::joinPath(node, "_ui"), [this, alive, gen, node, attempt, done](Status s, JsonVariantConst body) {
+        if (alive.expired() || gen != gen_) return;
+        if ((s != Status::Busy && s != Status::Timeout) || attempt >= 4) {
+            done(s == Status::Ok ? model::viewEntries(body, node) : std::vector<model::MenuEntry>());
+            return;
+        }
+        viewRetry_ = [this, node, attempt, done] { readViews(node, attempt + 1, done); };
+        viewTimer_ = lv_timer_create(
+            [](lv_timer_t* t) {
+                LvglUi* ui = static_cast<LvglUi*>(lv_timer_get_user_data(t));
+                lv_timer_delete(t);
+                ui->viewTimer_ = nullptr;
+                std::function<void()> retry;
+                retry.swap(ui->viewRetry_);
+                retry();
+            },
+            500u << attempt, this);
+    });
+    if (!sent) done({});
 }
 
 size_t LvglUi::entries(const std::vector<model::MenuEntry>& menu) {
@@ -918,10 +958,15 @@ void LvglUi::clearPage() {
     }
     if (menuTimer_) lv_timer_delete(menuTimer_);
     menuTimer_ = nullptr;
+    if (viewTimer_) lv_timer_delete(viewTimer_);
+    viewTimer_ = nullptr;
+    viewRetry_ = nullptr;
     watching_ = false;
     clearContent();
     if (content_) lv_obj_scroll_to_y(content_, 0, LV_ANIM_OFF);
     page_ = model::Page();
+    view_.reset();
+    remotes_.clear();
     values_.clear();
     hasValues_ = false;
     loading_ = false;
@@ -1063,6 +1108,7 @@ void LvglUi::refreshMenu() {
             refreshing_ = false;
             if (s != Status::Ok) return;
             std::vector<model::MenuEntry> fresh = model::buildMenu(body, root_);
+            fresh.insert(fresh.begin(), views_.begin(), views_.end());
             const char* label = body["label"];
             rootLabel_ = label ? label : "Device";
             if (!same(fresh, menu_)) {
@@ -1109,18 +1155,28 @@ void LvglUi::showNodeMenu() {
             failed("The node doesn't answer: ", s, body);
             return;
         }
-        loading_ = false;
         std::vector<model::MenuEntry> menu = model::buildMenu(body, r.path);
-        if (entries(menu) <= 1) {
-            // One entry: the node's page itself, in the menu's place.
-            route_.back() = Route::to(only(menu, r.path), r.path);
-            show();
-            return;
-        }
         const char* label = body["label"];
         if (label) setTitle(label);
-        lv_obj_clean(content_);
-        drawMenu(menu, r.path, r.path);
+        auto draw = [this, r](const std::vector<model::MenuEntry>& all) {
+            loading_ = false;
+            if (entries(all) <= 1) {
+                // One entry: the node's page itself, in the menu's place.
+                route_.back() = Route::to(only(all, r.path), r.path);
+                show();
+                return;
+            }
+            lv_obj_clean(content_);
+            drawMenu(all, r.path, r.path);
+        };
+        if (body["children"]["_ui"].isNull()) {
+            draw(menu);
+            return;
+        }
+        readViews(r.path, 0, [menu, draw](std::vector<model::MenuEntry> all) {
+            all.insert(all.end(), menu.begin(), menu.end());
+            draw(all);
+        });
     });
 }
 
@@ -1135,6 +1191,11 @@ void LvglUi::showPage() {
     setTitle(!r.title.empty() ? r.title : last.empty() ? rootLabel_ : model::humanize(last));
     message("Loading...", false);
     loading_ = true;
+    std::string node, id;
+    if (r.list.empty() && !r.signIn && model::viewPath(r.path, node, id)) {
+        showView(node, id);
+        return;
+    }
     // An element's page is built from its list's schema: the element's is
     // its items.
     schema(r.list.empty() ? r.path : r.list, 3, [this, r](Status s, JsonVariantConst reply) {
@@ -1208,24 +1269,100 @@ void LvglUi::showPage() {
         } else {
             setTitle(page_.label);
         }
-        for (const Item& a : page_.actions) action(content_, a);
-        for (const Item& c : page_.cards) {
-            if (c.hidden) continue;
-            if (!roomFor(content_)) break;
-            size_t folds = folds_.size();
-            lv_obj_t* body = card(c);
-            Bound& b = bind(c, lv_obj_get_parent(body) == content_ ? body : lv_obj_get_parent(body));
-            b.section = true;
-            if (folds_.size() == folds) section(body, c);  // else when it is opened
-        }
-        if (!r.list.empty() && listEditable_) removeFooter();
-        if (page_.cards.empty() && page_.actions.empty()) message("Nothing to show here.", false);
-        focusFirst();
-        subscribe();
-        filled(0);
-        watchConditions();
-        watchNode();
+        drawPage();
     });
+}
+
+// The page's cards, once built, then its values.
+void LvglUi::drawPage() {
+    for (const Item& a : page_.actions) action(content_, a);
+    for (const Item& c : page_.cards) {
+        if (c.hidden) continue;
+        if (!roomFor(content_)) break;
+        size_t folds = folds_.size();
+        lv_obj_t* body = card(c);
+        Bound& b = bind(c, lv_obj_get_parent(body) == content_ ? body : lv_obj_get_parent(body));
+        b.section = true;
+        if (folds_.size() == folds) section(body, c);  // else when it is opened
+    }
+    if (!route_.back().list.empty() && listEditable_) removeFooter();
+    if (page_.cards.empty() && page_.actions.empty()) message("Nothing to show here.", false);
+    focusFirst();
+    subscribe();
+    filled(0);
+    watchConditions();
+    watchNode();
+}
+
+// A view (section 8): its description, then the schema of each part, one at
+// a time so that the heap never holds more than one.
+void LvglUi::showView(const std::string& node, const std::string& id) {
+    std::weak_ptr<int> alive = alive_;
+    uint32_t gen = gen_;
+    bool sent = client_.get(model::joinPath(node, "_ui"), [this, alive, gen, node, id](Status s, JsonVariantConst body) {
+        if (alive.expired() || gen != gen_) return;
+        if (s == Status::Timeout || s == Status::Ok) connection(s == Status::Ok);
+        auto view = std::make_unique<model::View>();
+        if (s == Status::Ok && !model::readView(body, node, id, *view)) s = Status::NotFound;
+        if (s != Status::Ok) {
+            failed("Couldn't read the page: ", s, s == Status::NotFound ? JsonVariantConst() : body);
+            return;
+        }
+        view_ = std::move(view);
+        viewAt_ = 0;
+        page_ = model::Page();
+        page_.path = node;  // paths are the node's, or its peers' behind it
+        page_.label = view_->label;
+        setTitle(view_->label);
+        if (node == root_) {
+            std::function<void(const std::vector<model::MenuEntry>&)> gather;
+            gather = [&](const std::vector<model::MenuEntry>& list) {
+                for (const model::MenuEntry& e : list) {
+                    if (e.remote) remotes_.push_back(e.path);
+                    gather(e.children);
+                }
+            };
+            gather(menu_);
+        }
+        nextPart();
+    });
+    if (!sent) failed("Couldn't read the page: ", Status::Internal, JsonVariantConst());
+}
+
+void LvglUi::nextPart() {
+    while (viewAt_ < view_->parts.size()) {
+        const model::ViewPart& part = view_->parts[viewAt_];
+        if (part.kind == model::ViewPart::Kind::Text) {
+            model::addViewPart(page_, *view_, viewAt_++, JsonObjectConst(), root_);
+            continue;
+        }
+        // Short of memory: what there is, and drawPage() says so.
+        if (tesser::freeHeap() < kBuildReserve) break;
+        bool each = part.kind == model::ViewPart::Kind::Each;
+        schema(part.path, each ? 1 : 3, [this, each](Status s, JsonVariantConst body) {
+            JsonObjectConst sch = s == Status::Ok ? body.as<JsonObjectConst>() : JsonObjectConst();
+            if (each) {
+                model::expandEach(*view_, viewAt_, sch, remotes_);
+            } else {
+                std::string root = rootOf(view_->parts[viewAt_].path);
+                model::addViewPart(page_, *view_, viewAt_++, sch, root.empty() ? root_ : root);
+            }
+            nextPart();
+        });
+        return;
+    }
+    lv_obj_clean(content_);
+    drawPage();
+}
+
+std::string LvglUi::rootOf(std::string_view path) const {
+    const std::string& root = route_.back().root;
+    if (!view_) return root;
+    std::string found = root;
+    for (const std::string& r : remotes_) {
+        if (r.size() > found.size() && model::isUnder(path, r)) found = r;
+    }
+    return found;
 }
 
 // The node the open screen belongs to: this one, or a peer behind it.
@@ -1292,93 +1429,150 @@ void LvglUi::eventNotified(const std::string& path, JsonVariantConst body) {
 
 // ---- Data --------------------------------------------------------------------
 
-tesser::Query LvglUi::pageQuery(std::string& path) const {
-    tesser::Query q;
-    q.depth = page_.depth < 0 ? tesser::Query::kUnlimited : page_.depth;
-    if (page_.hasKeys) q.keys = page_.keys;
+void LvglUi::pageParts() {
+    parts_.clear();
+    if (view_) {
+        for (model::ViewSub& sub : model::viewSubs(*view_, remotes_)) {
+            Part part;
+            part.path = std::move(sub.path);
+            part.keys = std::move(sub.keys);
+            part.depth = sub.depth < 0 ? tesser::Query::kUnlimited : sub.depth;
+            parts_.push_back(std::move(part));
+        }
+        return;
+    }
+    Part part;
     const std::string& list = route_.empty() ? empty_ : route_.back().list;
     if (!list.empty()) {
         // An element: its list, whole (subscriptions below a list are refused).
-        q.depth = tesser::Query::kUnlimited;
-        q.keys = std::string_view();
+        part.path = list;
+        part.depth = tesser::Query::kUnlimited;
+    } else {
+        part.path = page_.path;
+        part.depth = page_.depth < 0 ? tesser::Query::kUnlimited : page_.depth;
+        if (page_.hasKeys) part.keys = page_.keys;
     }
-    path = list.empty() ? page_.path : list;
+    parts_.push_back(std::move(part));
+}
+
+tesser::Query LvglUi::partQuery(const Part& part) {
+    tesser::Query q;
+    q.depth = part.depth;
+    q.keys = part.keys;
     return q;
 }
 
 void LvglUi::subscribe() {
-    std::string path;
-    tesser::Query q = pageQuery(path);
+    pageParts();
+    if (parts_.empty()) loading_ = false;
+    // A view's nodes past the budget of subscriptions (section 7.3) are read
+    // once a second.
+    for (size_t i = 0; i < parts_.size(); i++) {
+        if (i < kMaxParts) {
+            subscribe(i);
+        } else {
+            pollLater(i);
+        }
+    }
+}
+
+void LvglUi::subscribe(size_t index) {
+    Part& part = parts_[index];
+    tesser::Query q = partQuery(part);
     q.interval = kThrottleMs;
     q.events = false;  // the events subscription's
     std::weak_ptr<int> alive = alive_;
     uint32_t gen = gen_;
-    subscribed_ = path;
+    part.subscribed = true;
     bool sent = client_.subscribe(
-        path,
-        [this, alive, gen](Status s, JsonVariantConst body) {
+        part.path,
+        [this, alive, gen, index](Status s, JsonVariantConst body) {
             if (alive.expired() || gen != gen_) return;
+            Part& p = parts_[index];
             loading_ = false;
             if (s == Status::Ok) {
                 connection(true);
-                setValues(body);
+                setValues(body, p.path);
                 syncAll();
                 return;
             }
             // One that timed out may have been taken: unsubscribed with the
             // page all the same.
-            if (s != Status::Timeout) subscribed_.clear();
+            if (s != Status::Timeout) p.subscribed = false;
             if (s == Status::Busy || s == Status::NotAllowed) {
-                // No subscription to be had: read the page once a second.
-                poll();
-                pollTimer_ = lv_timer_create(
-                    [](lv_timer_t* t) { static_cast<LvglUi*>(lv_timer_get_user_data(t))->poll(); }, kPollMs, this);
+                pollLater(index);
                 return;
             }
             if (s == Status::Timeout) connection(false);
+            p.retry = true;
+            if (retryTimer_) return;
             retryTimer_ = lv_timer_create(
                 [](lv_timer_t* t) {
                     LvglUi* ui = static_cast<LvglUi*>(lv_timer_get_user_data(t));
                     lv_timer_delete(t);
                     ui->retryTimer_ = nullptr;
-                    ui->subscribe();
+                    for (size_t i = 0; i < ui->parts_.size(); i++) {
+                        if (!ui->parts_[i].retry) continue;
+                        ui->parts_[i].retry = false;
+                        ui->subscribe(i);
+                    }
                 },
                 kRetryMs, this);
         },
         q);
-    if (!sent) subscribed_.clear();
+    if (!sent) part.subscribed = false;
+}
+
+// No subscription to be had: read the part once a second.
+void LvglUi::pollLater(size_t index) {
+    parts_[index].polled = true;
+    poll(index);
+    if (pollTimer_) return;
+    pollTimer_ = lv_timer_create(
+        [](lv_timer_t* t) {
+            LvglUi* ui = static_cast<LvglUi*>(lv_timer_get_user_data(t));
+            for (size_t i = 0; i < ui->parts_.size(); i++) {
+                if (ui->parts_[i].polled) ui->poll(i);
+            }
+        },
+        kPollMs, this);
 }
 
 void LvglUi::poll() {
-    if (polling_) return;  // one read at a time
-    std::string path;
-    tesser::Query q = pageQuery(path);
+    for (size_t i = 0; i < parts_.size(); i++) poll(i);
+}
+
+void LvglUi::poll(size_t index) {
+    if (parts_[index].reading) return;  // one read at a time
     std::weak_ptr<int> alive = alive_;
     uint32_t gen = gen_;
-    polling_ = client_.get(
-        path,
-        [this, alive, gen](Status s, JsonVariantConst body) {
+    parts_[index].reading = client_.get(
+        parts_[index].path,
+        [this, alive, gen, index](Status s, JsonVariantConst body) {
             if (alive.expired()) return;
             if (gen != gen_) return;
-            polling_ = false;
+            parts_[index].reading = false;
             loading_ = false;
             if (s != Status::Ok) {
                 if (s == Status::Timeout) connection(false);
                 return;
             }
             connection(true);
-            setValues(body);
+            setValues(body, parts_[index].path);
             syncAll();
         },
-        q);
+        partQuery(parts_[index]));
 }
 
 // What a subscription's snapshot or a read brought: the page's values, or
-// for an element's page, its list's.
-void LvglUi::setValues(JsonVariantConst body) {
+// for an element's page, its list's. A view's are those of its node, with
+// what each part (at `at`) brings.
+void LvglUi::setValues(JsonVariantConst body, const std::string& at) {
     if (!route_.empty() && !route_.back().list.empty()) {
         listValue_.set(body);
         values_.set(elementOf(listValue_.as<JsonVariantConst>()));
+    } else if (view_) {
+        applyTo(values_, page_.path, at, body);
     } else {
         values_.set(body);
     }
@@ -1397,11 +1591,16 @@ JsonVariantConst LvglUi::elementOf(JsonVariantConst list) const {
 
 void LvglUi::unsubscribe() {
     // Each unsubscribes every subscription at its path, the events' too.
-    for (const std::string* p : {&subscribed_, &watch_.path, &stubPath_}) {
-        if (p->empty()) continue;
-        client_.unsubscribe(*p);
-        if (*p == eventsPath_) eventsPath_.clear();
+    auto end = [this](const std::string& path) {
+        if (path.empty()) return;
+        client_.unsubscribe(path);
+        if (path == eventsPath_) eventsPath_.clear();
+    };
+    for (const std::string* p : {&subscribed_, &watch_.path, &stubPath_}) end(*p);
+    for (const Part& p : parts_) {
+        if (p.subscribed) end(p.path);
     }
+    parts_.clear();
     watch_.path.clear();
     stubPath_.clear();
     subscribed_.clear();
@@ -1409,7 +1608,6 @@ void LvglUi::unsubscribe() {
     pollTimer_ = nullptr;
     if (retryTimer_) lv_timer_delete(retryTimer_);
     retryTimer_ = nullptr;
-    polling_ = false;
 }
 
 void LvglUi::onNotification(JsonObjectConst envelope) {
@@ -1457,7 +1655,7 @@ void LvglUi::onNotification(JsonObjectConst envelope) {
             v = v[std::string(seg)];
         }
         if (v.isUnbound()) return;
-        setValues(v);
+        setValues(v, list);
         syncAll();
         return;
     }
@@ -1953,11 +2151,17 @@ void LvglUi::items(lv_obj_t* parent, const std::vector<Item>& list) {
             case ItemKind::Leaf:
                 leaf(parent, item);
                 break;
+            case ItemKind::Text: {
+                lv_obj_t* l = label(parent, item.label, false);
+                lv_obj_set_width(l, LV_PCT(100));  // wrapped
+                lv_obj_set_style_text_opa(l, LV_OPA_80, 0);
+                break;
+            }
             case ItemKind::Link:
                 if (item.remote) {
                     link(parent, item, Route::to(item.path, item.path, true));  // the peer's menu
                 } else {
-                    Route to = Route::to(item.path, route_.back().root);
+                    Route to = Route::to(item.path, rootOf(item.path));
                     to.above = item.access;
                     link(parent, item, to);
                 }
@@ -1966,7 +2170,7 @@ void LvglUi::items(lv_obj_t* parent, const std::vector<Item>& list) {
                 // Collapsible groups, tabs and what the schema's depth cut
                 // become pages of their own (section 6.4).
                 if (item.lazy || item.tabs || item.level >= 3) {
-                    Route to = Route::to(item.path, route_.back().root);
+                    Route to = Route::to(item.path, rootOf(item.path));
                     to.above = item.access;
                     link(parent, item, to);
                     break;
@@ -3496,7 +3700,7 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
             send(r.path, lv_obj_has_state(target, LV_STATE_CHECKED) ? "true" : "false", item.label);
             return;
         case RowRef::Open: {
-            Route next = Route::to(item.path + "/" + r.id, route_.back().root);
+            Route next = Route::to(item.path + "/" + r.id, rootOf(item.path));
             next.list = item.path;
             next.keyField = item.key;
             next.id = r.id;
@@ -3508,7 +3712,7 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
             return;
         }
         case RowRef::Page: {
-            Route next = Route::to(item.path, route_.back().root);
+            Route next = Route::to(item.path, rootOf(item.path));
             next.above = item.access;
             next.title = item.label.empty() ? model::humanize(item.path.substr(item.path.rfind('/') + 1)) : item.label;
             route_.push_back(std::move(next));
@@ -3683,7 +3887,8 @@ LvglUi::NodeAuth* LvglUi::authOf(const std::string& root) {
 }
 
 bool LvglUi::allowed(const Item& item) const {
-    std::string root = nodeRoot();
+    std::string root = view_ ? rootOf(item.path) : nodeRoot();
+    if (root.empty()) root = root_;
     for (const NodeAuth& a : auth_) {
         if (a.root != root) continue;
         // Unknown level: nothing disabled; the node's refusals still apply.

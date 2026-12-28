@@ -1246,6 +1246,286 @@ std::vector<MenuEntry> buildMenu(JsonObjectConst s, std::string_view home) {
     return out;
 }
 
+// ---- Views (section 8) ------------------------------------------------------
+
+namespace {
+
+// A path of a view's: `$` is an Each's child, and a remote node's own paths
+// are below it.
+std::string viewed(std::string_view p, std::string_view node, std::string_view child) {
+    if (!child.empty() && !p.empty() && p[0] == '$') return std::string(child) + std::string(p.substr(1));
+    if (node == "/" || p.empty() || p[0] != '/') return std::string(p);
+    return std::string(node) + (p == "/" ? std::string() : std::string(p));
+}
+
+std::string jsonOf(JsonObjectConst o) {
+    std::string s;
+    serializeJson(o, s);
+    return s;
+}
+
+const char* pathOf(JsonObjectConst doc) {
+    const char* p = str(doc, "node");
+    return p ? p : str(doc, "path");
+}
+
+void flatten(View& v, JsonObjectConst doc, std::string_view child, std::string_view label, int card,
+             std::vector<ViewPart>& out) {
+    ViewPart part;
+    part.card = card;
+    if (const char* text = str(doc, "text")) {
+        part.kind = ViewPart::Kind::Text;
+        for (const char* c = text; *c; c++) {
+            if (c[0] == '*' && c[1] == '*') {
+                c++;  // **bold**: plain here
+            } else {
+                part.label += *c;
+            }
+        }
+        out.push_back(std::move(part));
+        return;
+    }
+    if (doc["row"].is<JsonArrayConst>()) {
+        for (JsonObjectConst d : doc["row"].as<JsonArrayConst>()) flatten(v, d, child, label, card, out);
+        return;
+    }
+    if (const char* title = str(doc, "card")) {
+        JsonArrayConst docs = doc["items"];
+        View::Card c;
+        c.label = title;
+        c.single = docs.size() == 1 && pathOf(docs[0]) && docs[0]["each"].isNull();
+        v.cards.push_back(std::move(c));
+        int at = static_cast<int>(v.cards.size()) - 1;
+        for (JsonObjectConst d : docs) flatten(v, d, child, std::string_view(), at, out);
+        return;
+    }
+    const char* each = str(doc, "each");
+    if (each && doc["item"].is<JsonObjectConst>()) {
+        part.kind = ViewPart::Kind::Each;
+        part.path = viewed(each, v.node, child);
+        part.doc = jsonOf(doc["item"]);
+        out.push_back(std::move(part));
+        return;
+    }
+    const char* path = pathOf(doc);
+    if (!path) return;
+    part.path = viewed(path, v.node, child);
+    part.label = std::string(label);
+    part.doc = jsonOf(doc);
+    out.push_back(std::move(part));
+}
+
+// The item's extra keys, over the schema's own: false if there are none
+// (label and widget aside).
+bool hintsOver(JsonObjectConst schema, JsonObjectConst doc, JsonDocument& out) {
+    static const char* const kStructure[] = {"node", "path", "label", "wide"};
+    static const char* const kSchema[] = {"unit", "step", "min", "max", "description"};
+    bool any = false;
+    for (JsonPairConst kv : doc) {
+        const char* key = kv.key().c_str();
+        bool skip = false, own = false;
+        for (const char* k : kStructure) skip = skip || strcmp(k, key) == 0;
+        for (const char* k : kSchema) own = own || strcmp(k, key) == 0;
+        if (skip) continue;
+        if (!any) out.set(schema);
+        any = true;
+        if (own) {
+            out[key] = kv.value();
+        } else {
+            out["ui"][key] = kv.value();
+        }
+    }
+    return any;
+}
+
+void watchItem(View& view, const Item& item) {
+    for (const auto* conds : {&item.visibleWhen, &item.enabledWhen}) {
+        for (const Condition& c : *conds) view.watched.push_back({c.path, 0});
+    }
+    for (const auto* list : {&item.items, &item.advancedItems}) {
+        for (const Item& i : *list) watchItem(view, i);
+    }
+}
+
+// The card of the page that part goes in, when it isn't one itself.
+Item& cardFor(Page& page, View& view, int card) {
+    int& at = card < 0 ? view.loose : view.cards[static_cast<size_t>(card)].at;
+    if (at < 0) {
+        Item c;
+        c.kind = ItemKind::Section;
+        c.schemaType = NodeType::Object;
+        c.path = page.path;
+        c.level = 1;
+        if (card >= 0) {
+            c.label = view.cards[static_cast<size_t>(card)].label;
+            view.loose = -1;
+        }
+        at = static_cast<int>(page.cards.size());
+        page.cards.push_back(std::move(c));
+    }
+    return page.cards[static_cast<size_t>(at)];
+}
+
+}  // namespace
+
+std::vector<MenuEntry> viewEntries(JsonObjectConst ui, std::string_view node) {
+    std::vector<MenuEntry> out;
+    for (JsonObjectConst p : ui["pages"].as<JsonArrayConst>()) {
+        const char* id = str(p, "id");
+        if (!nonEmpty(id)) continue;
+        MenuEntry e;
+        const char* label = str(p, "label");
+        e.label = nonEmpty(label) ? std::string(label) : humanize(id);
+        if (const char* icon = str(p, "icon")) e.icon = icon;
+        e.path = joinPath(joinPath(node, "_ui"), id);
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+bool viewPath(std::string_view path, std::string& node, std::string& id) {
+    size_t at = path.rfind("/_ui/");
+    if (at == std::string_view::npos || path.find('/', at + 5) != std::string_view::npos) return false;
+    node = at ? std::string(path.substr(0, at)) : "/";
+    id = std::string(path.substr(at + 5));
+    return !id.empty();
+}
+
+bool readView(JsonObjectConst ui, std::string_view node, std::string_view id, View& out) {
+    for (JsonObjectConst p : ui["pages"].as<JsonArrayConst>()) {
+        const char* is = str(p, "id");
+        if (!is || id != is) continue;
+        const char* label = str(p, "label");
+        out = View();
+        out.label = nonEmpty(label) ? std::string(label) : humanize(id);
+        out.node = std::string(node);
+        for (JsonObjectConst d : p["items"].as<JsonArrayConst>()) flatten(out, d, "", "", -1, out.parts);
+        return true;
+    }
+    return false;
+}
+
+void expandEach(View& view, size_t i, JsonObjectConst schema, std::vector<std::string>& remotes) {
+    JsonDocument item;
+    deserializeJson(item, view.parts[i].doc);
+    std::vector<ViewPart> found;
+    for (JsonPairConst kv : schema["children"].as<JsonObjectConst>()) {
+        JsonObjectConst c = kv.value();
+        std::string path = joinPath(view.parts[i].path, kv.key().c_str());
+        if (typeOf(c) == NodeType::Remote) remotes.push_back(path);
+        const char* label = str(c, "label");
+        flatten(view, item.as<JsonObjectConst>(), path, nonEmpty(label) ? label : kv.key().c_str(), view.parts[i].card,
+                found);
+    }
+    auto at = view.parts.erase(view.parts.begin() + static_cast<std::ptrdiff_t>(i));
+    view.parts.insert(at, std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+}
+
+void addViewPart(Page& page, View& view, size_t i, JsonObjectConst s, std::string_view root) {
+    const ViewPart& part = view.parts[i];
+    if (part.kind == ViewPart::Kind::Each) return;
+    std::vector<Item> built(1);  // on the heap: an Item is large
+    Item& item = built[0];
+    if (part.kind == ViewPart::Kind::Text) {
+        item.kind = ItemKind::Text;
+        item.label = part.label;
+        cardFor(page, view, part.card).items.push_back(std::move(item));
+        return;
+    }
+    JsonDocument doc;
+    deserializeJson(doc, part.doc);
+    const char* given = str(doc.as<JsonObjectConst>(), "label");
+    std::string label = given ? std::string(given) : part.label;
+    std::string name(lastSegment(part.path));
+    if (s.isNull()) {
+        item.kind = ItemKind::Text;
+        item.label = (label.empty() ? humanize(name) : label) + ": unavailable";
+        cardFor(page, view, part.card).items.push_back(std::move(item));
+        return;
+    }
+    JsonDocument hinted;
+    if (hintsOver(s, doc.as<JsonObjectConst>(), hinted)) s = hinted.as<JsonObjectConst>();
+    Builder b;
+    b.root = std::string(root);
+    bool element = whole(s);
+    // A custom element reads its values itself, on the web.
+    if (!element) view.watched.push_back({part.path, depthOf(s)});
+    if (typeOf(s) != NodeType::Object || element) {
+        item = b.leaf(name, part.path, s, parentPath(part.path));
+        if (!label.empty()) item.label = label;
+        watchItem(view, item);
+        cardFor(page, view, part.card).items.push_back(std::move(item));
+        return;
+    }
+    // A subtree: a card of its own, or a sub-section of the one it is in.
+    View::Card* in = part.card < 0 ? nullptr : &view.cards[static_cast<size_t>(part.card)];
+    bool own = !in || in->single;
+    std::vector<Item> promoted;
+    b.section(item, name, part.path, s, own ? 1 : 2, parentPath(part.path), promoted);
+    if (own && in && !in->label.empty()) label = in->label;
+    if (!label.empty()) item.label = label;
+    watchItem(view, item);
+    if (own) {
+        view.loose = -1;
+        page.cards.push_back(std::move(item));
+    } else {
+        cardFor(page, view, part.card).items.push_back(std::move(item));
+    }
+    for (Item& p : promoted) page.cards.push_back(std::move(p));
+}
+
+std::vector<ViewSub> viewSubs(const View& view, const std::vector<std::string>& remotes) {
+    std::vector<std::string> nodes;  // of each subscription
+    std::vector<std::vector<const View::Watch*>> groups;
+    for (const View::Watch& w : view.watched) {
+        std::string node = view.node;
+        for (const std::string& r : remotes) {
+            if (r.size() > node.size() && isUnder(w.path, r)) node = r;
+        }
+        size_t g = 0;
+        while (g < nodes.size() && nodes[g] != node) g++;
+        if (g == nodes.size()) {
+            nodes.push_back(node);
+            groups.emplace_back();
+        }
+        groups[g].push_back(&w);
+    }
+    std::vector<ViewSub> out;
+    for (const auto& group : groups) {
+        std::vector<std::string_view> base = segments(group[0]->path);
+        for (const View::Watch* w : group) {
+            std::vector<std::string_view> segs = segments(w->path);
+            size_t n = 0;
+            while (n < base.size() && n < segs.size() && base[n] == segs[n]) n++;
+            base.resize(n);
+        }
+        ViewSub sub;
+        sub.path = "/";
+        for (std::string_view seg : base) sub.path = joinPath(sub.path, seg);
+        bool all = false;
+        for (const View::Watch* w : group) {
+            std::vector<std::string_view> segs = segments(w->path);
+            int depth = w->depth < 0 ? -1 : static_cast<int>(segs.size() - base.size()) + w->depth;
+            if (depth < 0 || sub.depth < 0) {
+                sub.depth = -1;
+            } else if (depth > sub.depth) {
+                sub.depth = depth;
+            }
+            if (segs.size() == base.size()) {
+                all = true;
+                continue;
+            }
+            std::string key(segs[base.size()]);
+            if (("," + sub.keys + ",").find("," + key + ",") == std::string::npos) {
+                sub.keys += (sub.keys.empty() ? "" : ",") + key;
+            }
+        }
+        if (all) sub.keys.clear();
+        out.push_back(std::move(sub));
+    }
+    return out;
+}
+
 // ---- Formatting -------------------------------------------------------
 
 std::string humanize(std::string_view name) {
