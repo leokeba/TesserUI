@@ -16,7 +16,10 @@
     <div style="width: {pct}%"></div>
   </div>
 {/if}
-<output>{shown}</output>
+<output>
+  <!-- A web address opens (a login link). -->
+  {#if /^https?:\/\//.test(shown)}<a href={shown} target="_blank">{shown}</a>{:else}{shown}{/if}
+</output>
 
 <style>
   output {

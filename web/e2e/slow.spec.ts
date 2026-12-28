@@ -132,3 +132,18 @@ test('the same file can be uploaded twice', async ({ page }) => {
     expect(api.sets.length).toBe(n);
   }
 });
+
+test('a web address in a read-only string opens in a new tab, any other scheme is text', async ({ page }) => {
+  await node(
+    page,
+    { login: { type: 'string' }, script: { type: 'string' } },
+    { login: 'https://login.example/a/1?x=2', script: 'javascript:alert(1)' },
+  );
+  await page.goto(url);
+  const link = page.locator('output a');
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveText('https://login.example/a/1?x=2');
+  await expect(link).toHaveAttribute('href', 'https://login.example/a/1?x=2');
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(page.getByText('javascript:alert(1)')).toBeVisible();
+});
