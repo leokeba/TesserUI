@@ -3,6 +3,17 @@ set(TESSERUI_CORE_SRCS
     src/tesserui/model.cpp
     src/tesserui/views.cpp
     src/tesserui/web_page.cpp)
+# The LVGL renderer: compiled to nothing without <lvgl.h>.
+set(TESSERUI_LVGL_SRCS
+    src/tesserui/lvgl_ui.cpp
+    src/tesserui/lvgl_chrome.cpp
+    src/tesserui/lvgl_navigation.cpp
+    src/tesserui/lvgl_data.cpp
+    src/tesserui/lvgl_layout.cpp
+    src/tesserui/lvgl_widgets.cpp
+    src/tesserui/lvgl_writes.cpp
+    src/tesserui/lvgl_lists.cpp
+    src/tesserui/lvgl_session.cpp)
 
 if(ESP_PLATFORM)
     # TesserAPI is a hard dependency. Its component name depends on how it was
@@ -32,9 +43,15 @@ if(ESP_PLATFORM)
         endif()
     endforeach()
     idf_component_register(
-        SRCS ${TESSERUI_CORE_SRCS} src/tesserui/web_ui.cpp src/tesserui/lvgl_ui.cpp
+        SRCS ${TESSERUI_CORE_SRCS} src/tesserui/web_ui.cpp ${TESSERUI_LVGL_SRCS}
         INCLUDE_DIRS "src"
         REQUIRES esp_http_server)
+    # The renderer's files as one unit: apart, GCC makes each its own private
+    # copies of ArduinoJson's and std::string's functions (IPA-SRA), which
+    # the linker can't merge: 14 KB more flash. Host builds keep them apart,
+    # so each still includes what it uses.
+    set_target_properties(${COMPONENT_LIB} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+    set_source_files_properties(${TESSERUI_LVGL_SRCS} PROPERTIES UNITY_GROUP lvgl)
     # Public: TesserUI's headers include TesserAPI's (and LVGL's).
     idf_component_get_property(TESSERUI_TESSERAPI_LIB ${TESSERUI_TESSERAPI} COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PUBLIC ${TESSERUI_TESSERAPI_LIB})
@@ -135,7 +152,7 @@ if(TESSERUI_BUILD_TESTS)
             target_link_libraries(lvgl PUBLIC SDL2::SDL2)
         endif()
 
-        add_library(tesserui_lvgl src/tesserui/lvgl_ui.cpp)
+        add_library(tesserui_lvgl ${TESSERUI_LVGL_SRCS})
         target_link_libraries(tesserui_lvgl PUBLIC tesserui_core lvgl)
         set_target_properties(tesserui_lvgl PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
         target_compile_options(tesserui_lvgl PRIVATE ${TESSERUI_WARNINGS})
