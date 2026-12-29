@@ -17,6 +17,22 @@ test('custom elements draw nodes and write through tesser', async ({ page }) => 
   await expect(dial.locator('p')).toContainText('target 90° / 50°');
 });
 
+test('an element moves files through tesser, below a remote node too', async ({ page }) => {
+  await page.goto(`/?api=${api}#/v/sky`);
+  const dial = page.locator('x-sun-dial');
+  await expect(dial.locator('p')).toContainText('target');
+  const moved = await dial.evaluate(async (el) => {
+    const { tesser } = el as unknown as { tesser: Record<'download' | 'upload', (...a: unknown[]) => Promise<never>> };
+    const seen: number[] = [];
+    const reply = await tesser.upload('/system/backup', new File(['{"theirs":2}'], 'a.json'), (f: number) => seen.push(f));
+    const back = (await tesser.download('/system/backup')) as File;
+    const log = (await tesser.download('/peers/heliostat-3/diagnostics/log')) as File;
+    const refused = await tesser.download('/no/such/file').catch((e: unknown) => e);
+    return { reply, name: back.name, text: await back.text(), log: (await log.text()).slice(0, 19), refused, seen: seen.at(-1) };
+  });
+  expect(moved).toMatchObject({ reply: '12', text: '{"theirs":2}', log: 'tracking: azimuth 0', refused: { error: expect.any(String) }, seen: 1 });
+});
+
 test('an element that cannot load falls back to the inferred widget', async ({ page }) => {
   await page.route('**/ext/sun-dial.js', (r) => r.abort());
   await page.goto(`/?api=${api}#/sky`);

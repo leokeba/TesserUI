@@ -2,7 +2,8 @@
 // and its chunks (zopfli, which any gzip decoder reads) and the C++ header
 // the node serves them from (src/tesserui/bundle/tesserui_bundle.h, DESIGN.md
 // §9.4), and enforces the budgets (§2): 65 KB for ui.js, what a page loads
-// first, 71 KB with the widgets' chunk, what a node's flash holds (70 until
+// first, 71.5 KB with the widgets' chunk, what a node's flash holds (71 until
+// elements moved files, 2026-12-29; 70 until
 // the file browser, 2026-10-25); the file browser's and the editor's chunks
 // have budgets of their own, 6 and 4 KB, and so has the connection screen,
 // 3 KB, which only the launcher's pages serve. `--check` only measures. A node
@@ -13,7 +14,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipAsync } from '@gfx/zopfli';
 
 const BUDGET = 65 * 1024;
-const TOTAL = 71 * 1024;
+const TOTAL = 71.5 * 1024;
 const OWN = { files: 6 * 1024, editor: 4 * 1024, connect: 3 * 1024 };
 // The chunks a firmware may leave out, and the macro (or Kconfig option,
 // CONFIG_ before it) that does: WebUi then answers for them with a module

@@ -23,13 +23,14 @@
   // properties, writes and calls come back through its `tesser` handle. If
   // it never gets defined, the inferred widget stands in.
   import { parse, stringify } from '../client/json';
-  import { errorBody } from '../client/types';
+  import { errorBody, type Reply } from '../client/types';
   import { buildLeaf, toastKind } from '../model/model';
   import { parentPath } from '../model/schema';
   import { useSession } from '../shared.svelte';
   import JsonView from './JsonView.svelte';
   import { widgetOf } from './registry.svelte';
   import { claim, disown, nodeScript } from './script';
+  import { transfer } from './transfer';
   import type { WidgetProps } from './types';
 
   let { leaf, value, set, disabled, id }: WidgetProps = $props();
@@ -51,6 +52,11 @@
     const root = session.nodeRoot(leaf.path);
     return root === '/' ? p : root + p;
   };
+  const ok = (r: Reply) => {
+    if (r.status !== 'ok') throw errorBody(r);
+    return r.body;
+  };
+  const file = async (p?: string, body: File | null = null, progress = (_: number) => {}) => ok(await transfer(session, abs(p), body, progress));
   const handle = {
     get path() {
       return leaf.path;
@@ -63,10 +69,12 @@
       else store.write(a, v);
     },
     async call(p: string | undefined, arg?: unknown) {
-      const r = await store.call(abs(p), arg);
-      if (r.status !== 'ok') throw errorBody(r);
-      return r.body;
+      return ok(await store.call(abs(p), arg));
     },
+    // A file node's content, over whatever carries it: a File named by the
+    // node; and one sent, with the text of the node's reply.
+    download: (p?: string, progress?: (f: number) => void) => file(p, null, progress),
+    upload: file,
     toast: (text: string, kind?: string) => store.toasts.show(String(text), toastKind(kind) ?? 'info'),
   };
 
