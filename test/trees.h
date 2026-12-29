@@ -217,6 +217,8 @@ struct Demo {
     int pin = -1;
     uint32_t hue = 0x3366ff;
     bool armed = false;
+    int blast = 0;
+    double aim = 0;
     int conditional = 5;
     std::string source = "Tower";
     std::string scene = "none";

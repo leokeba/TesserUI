@@ -549,6 +549,43 @@ test('a range follows another value (ui.bounds)', async ({ page }) => {
   await expect(slider).toHaveAttribute('max', '255');
 });
 
+test('a slider or a knob that asks (ui.confirm) does once, when let go', async ({ page }) => {
+  await open(page, '#/widgets');
+  const asked: string[] = [];
+  let yes = false;
+  page.on('dialog', (d) => (asked.push(d.message()), yes ? d.accept() : d.dismiss()));
+  const drag = async (name: string, sel: string) => {
+    const el = row(page, name).locator(sel);
+    await el.scrollIntoViewIfNeeded();
+    const b = (await el.boundingBox())!;
+    const y = b.y + b.height / 2;
+    await page.mouse.move(b.x + b.width * 0.2, y);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.5, y - 2, { steps: 4 });
+    await page.mouse.move(b.x + b.width * 0.8, y - 2, { steps: 4 });
+    await page.waitForTimeout(250); // past the writes' throttle
+    expect(asked).toEqual([]);
+    await page.mouse.up();
+    await expect.poll(() => asked.length).toBe(1);
+    await page.waitForTimeout(100);
+    return asked.splice(0);
+  };
+  const blast = row(page, 'Blast').locator('input[type=number]');
+  expect(await drag('Blast', 'input[type=range]')).toEqual(['Really set it?']);
+  await expect(blast).toHaveValue('0'); // declined: the device's value
+  await expect(row(page, 'Blast').locator('input[type=range]')).toHaveValue('0');
+  yes = true;
+  expect(await drag('Blast', 'input[type=range]')).toEqual(['Really set it?']);
+  await expect.poll(async () => Number(await blast.inputValue())).toBeGreaterThan(60);
+  const aim = row(page, 'Aim').locator('[role=slider]');
+  yes = false;
+  expect(await drag('Aim', '[role=slider]')).toEqual(['Really aim?']);
+  await expect(aim).toHaveAttribute('aria-valuenow', '0');
+  yes = true;
+  expect(await drag('Aim', '[role=slider]')).toEqual(['Really aim?']);
+  await expect(aim).not.toHaveAttribute('aria-valuenow', '0');
+});
+
 test('a range control stays inside its card with a usable slider width', async ({ page }) => {
   await page.setViewportSize({ width: 576, height: 900 });
   await open(page, '#/lamp');

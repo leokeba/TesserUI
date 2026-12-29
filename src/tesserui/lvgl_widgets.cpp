@@ -1074,6 +1074,50 @@ void LvglUi::textDone(Bound& b, bool ok) {
     if (b.item->secret) clearSecret(b);
 }
 
+// ui.bounds: ranges that follow another value (section 5.2). The page's items
+// take them, so all that clamps, steps and snaps does within them.
+void LvglUi::followBounds() {
+    for (const Follow& f : follows_) {
+        Bound& b = *bound_[f.bound];
+        double lo = f.min, hi = f.max;
+        if (!b.control || !model::boundsFrom(followed(b.item->bounds), f.ranged, lo, hi)) continue;
+        Item& item = const_cast<Item&>(*b.item);  // page_'s own
+        if (item.hasMin && item.hasMax && item.min == lo && item.max == hi) continue;
+        Widget w = b.forAction ? b.fieldWidget : b.widget;
+        bool argument = b.forAction || (b.draft && drafts_[b.draft - 1].action);
+        bool turns = w == Widget::Slider || w == Widget::Knob;
+        double v = turns ? positionOf(b.control) / b.scale : w == Widget::Number ? strtod(lv_textarea_get_text(b.control), nullptr) : 0;
+        item.hasMin = item.hasMax = true;
+        item.min = lo;
+        item.max = hi;
+        if (turns) {
+            b.scale = scaleFor(item);
+            int32_t from = static_cast<int32_t>(lround(lo * b.scale)), to = static_cast<int32_t>(lround(hi * b.scale));
+            if (to <= from) to = from + 1;  // a limit of 0: LVGL divides by the range
+            if (isArc(b.control)) {
+                lv_arc_set_range(b.control, from, to);
+            } else {
+                lv_slider_set_range(b.control, from, to);
+            }
+            setPosition(b.control, static_cast<int32_t>(lround(clampTo(item, v) * b.scale)));
+        }
+        if (argument || b.edited) {
+            // Nothing to read again: what it held, within the new range.
+            v = clampTo(item, v);
+            if (turns && b.value) setLabel(b.value, model::formatShown(v, item).c_str());
+            if (w == Widget::Number && argument && typing_ != &b) {
+                Item plain = item;
+                plain.unit.clear();
+                lv_textarea_set_text(b.control, model::formatNumber(v, plain).c_str());
+                numberUnit(b, v);
+            }
+        } else {
+            b.shown.clear();
+            sync(b);
+        }
+    }
+}
+
 void LvglUi::chartsMove(uint32_t now) {
     for (auto& bp : bound_) {
         Bound& b = *bp;

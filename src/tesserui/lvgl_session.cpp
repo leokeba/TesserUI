@@ -218,16 +218,28 @@ void LvglUi::loadChoices(Bound& b) {
     }, q);
 }
 
-// Conditions on values outside the page: one subscription at their common
-// ancestor, with its children on the way as keys.
-void LvglUi::watchConditions() {
+// The values `item` follows that the page's subscription doesn't bring.
+std::vector<std::string> LvglUi::outside(const Item& item) const {
+    std::vector<std::string> out;
+    for (const auto* conds : {&item.visibleWhen, &item.enabledWhen}) {
+        for (const model::Condition& c : *conds) {
+            if (!onPage(c.path)) out.push_back(c.path);
+        }
+    }
+    if (!item.bounds.empty() && !onPage(item.bounds)) out.push_back(item.bounds);
+    return out;
+}
+
+// Conditions and bounds on values outside the page: one subscription at
+// their common ancestor, with its children on the way as keys.
+void LvglUi::watchOutside() {
     std::vector<std::string> paths;
+    int below = 0;  // bounds may be an object, {min, max}
     for (auto& b : bound_) {
         if (!b->item) continue;
-        for (const auto* conds : {&b->item->visibleWhen, &b->item->enabledWhen}) {
-            for (const model::Condition& c : *conds) {
-                if (!model::isUnder(c.path, page_.path)) paths.push_back(c.path);
-            }
+        for (std::string& p : outside(*b->item)) {
+            if (b->item->bounds == p) below = 1;
+            paths.push_back(std::move(p));
         }
     }
     if (paths.empty()) return;
@@ -252,7 +264,7 @@ void LvglUi::watchConditions() {
     }
     tesser::Query q;
     q.keys = keys;
-    q.depth = depth;
+    q.depth = depth + below;
     q.events = false;
     q.interval = kThrottleMs;
     watch_.path = at;
@@ -266,6 +278,7 @@ void LvglUi::watchConditions() {
         }
         watch_.values.set(body);
         watch_.has = true;
+        followBounds();
         for (auto& b : bound_) conditions(*b);
     }, q);
     if (!sent) watch_.path.clear();

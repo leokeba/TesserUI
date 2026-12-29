@@ -339,6 +339,11 @@ std::string formatValue(JsonVariantConst v, const Item& leaf);
 const std::string* labelOf(double v, const Item& leaf);
 // formatNumber(), or the value's label.
 std::string formatShown(double v, const Item& leaf);
+// The range `value`, read at ui.bounds, gives a control whose schema's range is
+// `lo`..`hi` (`ranged`: it has one): a number scales that range to its
+// magnitude, an object {min, max} or a two-element array is the range. False,
+// and nothing changed, for anything else.
+bool boundsFrom(JsonVariantConst value, bool ranged, double& lo, double& hi);
 // An instant (ui.format "datetime"): local "YYYY-MM-DD HH:MM", or "—" for none.
 std::string formatDatetime(JsonVariantConst v, const std::string& unit);
 std::string formatNumber(double v, const Item& leaf);

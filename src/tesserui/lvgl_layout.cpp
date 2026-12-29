@@ -77,20 +77,14 @@ void LvglUi::toggle(Fold& f, lv_obj_t* head) {
     drafting_ = draft;
     skip_ = skip;
     filled(first);
-    // Conditions on values of other pages: read with those there were.
+    // What follows values of other pages: read with those there were.
     for (size_t i = first; i < bound_.size(); i++) {
-        const Item* item = bound_[i]->item;
-        if (!item) continue;
-        bool outside = false;
-        for (const auto* conds : {&item->visibleWhen, &item->enabledWhen}) {
-            for (const model::Condition& c : *conds) outside = outside || !model::isUnder(c.path, page_.path);
-        }
-        if (!outside) continue;
+        if (!bound_[i]->item || outside(*bound_[i]->item).empty()) continue;
         if (!watch_.path.empty()) client_.unsubscribe(watch_.path);
         watch_.path.clear();
         watch_.values.clear();
         watch_.has = false;
-        watchConditions();
+        watchOutside();
         break;
     }
     syncAll();
@@ -382,6 +376,9 @@ LvglUi::Bound& LvglUi::bind(const Item& item, lv_obj_t* r) {
     b->item = &item;
     b->row = r;
     b->draft = drafting_;
+    if (!item.bounds.empty() && (item.editable || item.isAction())) {
+        follows_.push_back({b->index, item.min, item.max, item.hasMin && item.hasMax});
+    }
     bound_.push_back(std::move(b));
     return *bound_.back();
 }

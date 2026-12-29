@@ -247,6 +247,7 @@ void LvglUi::onNotification(JsonObjectConst envelope) {
     if (!stubPath_.empty() && model::isUnder(stubPath_, path) && hasNull(envelope["body"])) readStub();
     if (!watch_.path.empty() && watch_.has && (model::isUnder(path, watch_.path) || model::isUnder(watch_.path, path))) {
         applyTo(watch_.values, watch_.path, path, envelope["body"]);
+        followBounds();
         for (auto& b : bound_) conditions(*b);
     }
     if (!hasValues_) return;
@@ -345,20 +346,26 @@ void LvglUi::setValueAt(std::string_view path, JsonVariantConst value) {
     node[std::string(rel.back())] = value;
 }
 
+bool LvglUi::onPage(std::string_view path) const {
+    if (!model::isUnder(path, page_.path)) return false;
+    if (!page_.hasKeys) return true;
+    std::vector<std::string_view> rel = segmentsOf(path.substr(page_.path == "/" ? 0 : page_.path.size()));
+    return rel.empty() || ("," + page_.keys + ",").find("," + std::string(rel[0]) + ",") != std::string::npos;
+}
+
+JsonVariantConst LvglUi::followed(std::string_view path) const {
+    if (onPage(path)) return valueAt(path);
+    if (!watch_.has || !model::isUnder(path, watch_.path)) return JsonVariantConst();
+    JsonVariantConst v = watch_.values.as<JsonVariantConst>();
+    for (std::string_view seg : segmentsOf(path.substr(watch_.path == "/" ? 0 : watch_.path.size()))) v = v[std::string(seg)];
+    return v;
+}
+
 bool LvglUi::holds(const std::vector<model::Condition>& conds) const {
     for (const model::Condition& c : conds) {
-        JsonVariantConst v;
-        if (model::isUnder(c.path, page_.path)) {
-            v = valueAt(c.path);
-        } else if (watch_.has && model::isUnder(c.path, watch_.path)) {
-            v = watch_.values.as<JsonVariantConst>();
-            for (std::string_view seg : segmentsOf(std::string_view(c.path).substr(watch_.path == "/" ? 0 : watch_.path.size()))) {
-                v = v[std::string(seg)];
-            }
-        } else {
-            continue;  // not read (yet, or a list's): the test passes
-        }
-        if (!model::holds(c, v)) return false;
+        // Not read (yet, or a list's): the test passes.
+        if (!onPage(c.path) && !(watch_.has && model::isUnder(c.path, watch_.path))) continue;
+        if (!model::holds(c, followed(c.path))) return false;
     }
     return true;
 }
@@ -403,6 +410,7 @@ void LvglUi::conditions(Bound& b) {
 }
 
 void LvglUi::syncAll() {
+    followBounds();
     for (auto& b : bound_) {
         sync(*b);
         conditions(*b);

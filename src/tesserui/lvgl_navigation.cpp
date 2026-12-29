@@ -262,6 +262,7 @@ void LvglUi::clearContent() {
     firstFocus_ = nullptr;
     retry_ = nullptr;
     bound_.clear();
+    follows_.clear();
     folds_.clear();
     cut_ = false;
     logs_.clear();
@@ -549,7 +550,7 @@ void LvglUi::drawPage() {
     focusFirst();
     subscribe();
     filled(0);
-    watchConditions();
+    watchOutside();
     watchNode();
 }
 

@@ -395,6 +395,8 @@ Demo::Demo()
     widgets.value("universe", universe).range(0, 32767);
     widgets.value("pin", pin).range(-1, 48).ui("widget", "number").ui("labels", "-1=none");
     widgets.value("armed", armed).ui("confirm", "Really change it?");
+    widgets.value("blast", blast).range(0, 100).unit("%").ui("confirm", "Really set it?");
+    widgets.value("aim", aim).range(0, 10).step(1).ui("widget", "knob").ui("confirm", "Really aim?");
     widgets.value("conditional", conditional).ui("visibleWhen", "/config/enabled=true&../config/mode!=auto");
     // A choice among a keyed list's current keys, and a fixed one.
     widgets.value("source", source).ui("options", "/sky/sources").ui("optionsExtra", "Sun");

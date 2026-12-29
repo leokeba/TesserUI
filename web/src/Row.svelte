@@ -68,10 +68,18 @@
 
   // A declined confirmation re-renders the control with the device's value.
   let revert = $state(0);
+  // One that asks isn't written while it is dragged, but once let go.
+  let held = $state<unknown>();
+  function letGo() {
+    const v = held;
+    held = undefined;
+    if (v !== undefined) set(v);
+  }
   function set(v: unknown, drag = false) {
     stalled = false;
     if (draft) return void ((draft.values[leaf.path] = v), delete store.errors[leaf.path]);
-    if (leaf.confirm && !drag && !confirm(leaf.confirm)) return void revert++;
+    if (leaf.confirm && drag) return void (held = v);
+    if (leaf.confirm && !confirm(leaf.confirm)) return void revert++;
     if (drag) store.writeSoon(leaf.path, v);
     else store.write(leaf.path, v);
   }
@@ -94,9 +102,9 @@
         <span>{leaf.label}{#if leaf.description}<span class="info" aria-hidden="true"><Icon name="info" /></span>{/if}</span>
       </label>
     {/if}
-    <div class="control" class:stop={stoppable}>
+    <div class="control" class:stop={stoppable} onchange={letGo} onlostpointercapture={letGo}>
       {#key revert}
-        <Widget {leaf} {value} {set} {disabled} {id} />
+        <Widget {leaf} value={held ?? value} {set} {disabled} {id} />
       {/key}
       {#if stoppable}
         <button type="button" class="quiet" title={session.t('Set to 0')} aria-label={session.t('Set to 0')} disabled={disabled || !value} onclick={() => set(0)}><Icon name="stop" /></button>

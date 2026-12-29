@@ -16,6 +16,7 @@
 #include "check.h"
 #include "lcd_host.h"
 #include "tesserui/lvgl_ui.h"
+#include "tesserui/views.h"
 #include "trees.h"
 
 namespace {
@@ -2356,6 +2357,100 @@ TEST(lcd_chart_spans_its_seconds) {
     int hot = 0;
     for (uint32_t i = 0; i < 120; i++) hot += lv_chart_get_series_y_array(chart, s)[i] == 3000;
     CHECK(hot >= 26 && hot <= 32);
+}
+
+// ---- Ranges that follow another value (ui.bounds) ---------------------------
+
+namespace {
+
+struct BoundsNode {
+    tesser::Api api;
+    double speed = 0, limit = 120, far = 200, sent = 0;
+    int level = 0;
+    BoundsNode() {
+        auto& m = api.object("motor");
+        m.value("speed", speed).range(-1000, 1000).step(0.1).ui("bounds", "limit").watch();
+        m.value("limit", limit).ui("hidden").watch();
+        // Its ceiling is on another page.
+        m.value("level", level).range(0, 255).ui("bounds", "/config/far").watch();
+        m.action("turn", [this](double v) { sent = v; }).range(-1000, 1000).ui("bounds", "limit");
+        api.object("config").value("far", far).watch();
+    }
+};
+
+}  // namespace
+
+TEST(lcd_bounds_follow_a_value) {
+    BoundsNode n;
+    tesser::LocalClient client(n.api);
+    lcd::Screen screen(320, 480);
+    tesserui::LvglUi ui(client, screen.display());
+    std::function<void()> each = [&] {
+        n.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(200, each);
+    ui.open("/motor");
+    screen.run(400, each);
+    lv_obj_t* speed = screen.control("Speed");
+    lv_obj_t* level = screen.control("Level");
+    CHECK(speed && lv_obj_check_type(speed, &lv_slider_class));
+    CHECK(level && lv_obj_check_type(level, &lv_slider_class));
+    if (!speed || !level) return;
+    // -1000..1000 with 120 is -120..120, 0..255 with 200 is 0..200.
+    CHECK_EQ(lv_slider_get_max_value(speed), -lv_slider_get_min_value(speed));
+    CHECK_EQ(lv_slider_get_min_value(level), 0);
+    CHECK_EQ(lv_slider_get_max_value(level), 200);
+    screen.tap(speed, each, 0.75f, 0.5f);
+    screen.run(300, each);
+    CHECK(n.speed > 50 && n.speed < 70);
+    screen.tap(level, each, 0.5f, 0.5f);
+    screen.run(300, each);
+    CHECK(n.level > 90 && n.level < 110);
+    // It moves with the limit, whoever sets it; the value stays.
+    double was = n.speed;
+    int32_t at = lv_slider_get_value(speed);
+    n.limit = 480;
+    n.far = 100;
+    screen.run(400, each);
+    CHECK_EQ(lv_slider_get_value(speed), at);
+    CHECK_EQ(n.speed, was);
+    CHECK_EQ(lv_slider_get_max_value(level), 100);
+    screen.tap(speed, each, 0.75f, 0.5f);
+    screen.run(300, each);
+    CHECK(n.speed > 200 && n.speed < 280);
+    // A limit of 0 leaves nothing to choose.
+    n.limit = 0;
+    n.speed = 0;
+    screen.run(400, each);
+    screen.tap(speed, each, 0.9f, 0.5f);
+    screen.run(300, each);
+    CHECK_EQ(n.speed, 0.0);
+}
+
+// The same in a view (section 8), whose page doesn't show the limit.
+TEST(lcd_bounds_in_a_view) {
+    BoundsNode n;
+    tesserui::Views views(n.api);
+    views.page("panel", "Panel").node("/motor/speed");
+    tesser::LocalClient client(n.api);
+    lcd::Screen screen;
+    tesserui::LvglUi ui(client, screen.display());
+    std::function<void()> each = [&] {
+        n.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ui.begin("/");
+    screen.run(400, each);
+    ui.open("/_ui/panel");
+    screen.run(600, each);
+    lv_obj_t* speed = screen.control("Speed");
+    CHECK(speed && lv_obj_check_type(speed, &lv_slider_class));
+    if (!speed) return;
+    screen.tap(speed, each, 0.75f, 0.5f);
+    screen.run(300, each);
+    CHECK(n.speed > 50 && n.speed < 70);
 }
 
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

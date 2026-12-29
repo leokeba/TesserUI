@@ -1348,6 +1348,10 @@ void watchItem(View& view, const Item& item) {
     for (const auto* conds : {&item.visibleWhen, &item.enabledWhen}) {
         for (const Condition& c : *conds) view.watched.push_back({c.path, 0});
     }
+    if (!item.bounds.empty()) view.watched.push_back({item.bounds, 1});  // a number, or {min, max}
+    for (const Item& p : item.params) {
+        if (!p.bounds.empty()) view.watched.push_back({p.bounds, 1});
+    }
     for (const auto* list : {&item.items, &item.advancedItems}) {
         for (const Item& i : *list) watchItem(view, i);
     }
@@ -1543,6 +1547,26 @@ std::vector<ViewSub> viewSubs(const View& view, const std::vector<std::string>& 
         out.push_back(std::move(sub));
     }
     return out;
+}
+
+bool boundsFrom(JsonVariantConst value, bool ranged, double& lo, double& hi) {
+    JsonVariantConst a = value["min"], b = value["max"];
+    if (value.is<JsonArrayConst>()) {
+        a = value[0];
+        b = value[1];
+    }
+    if (a.is<double>() && b.is<double>()) {
+        lo = std::min(a.as<double>(), b.as<double>());
+        hi = std::max(a.as<double>(), b.as<double>());
+        return true;
+    }
+    if (!value.is<double>()) return false;
+    double n = fabs(value.as<double>()), magnitude = ranged ? std::max(fabs(lo), fabs(hi)) : 0;
+    // A range keeps its shape (0..255 with 200: 0..200); without one, it is
+    // symmetric.
+    lo = magnitude > 0 ? lo * n / magnitude : -n;
+    hi = magnitude > 0 ? hi * n / magnitude : n;
+    return true;
 }
 
 // ---- Formatting -------------------------------------------------------

@@ -562,6 +562,24 @@ TEST(model_bounds) {
     CHECK_EQ(action.params[0].bounds, "/motors/1/limit");
 }
 
+TEST(model_bounds_from) {
+    auto from = [](const char* json, bool ranged, double lo, double hi) {
+        JsonDocument d;
+        deserializeJson(d, json);
+        char out[64] = "no";
+        if (boundsFrom(d.as<JsonVariantConst>(), ranged, lo, hi)) snprintf(out, sizeof(out), "%g..%g", lo, hi);
+        return std::string(out);
+    };
+    CHECK_EQ(from("120", true, -1000, 1000), "-120..120");
+    CHECK_EQ(from("200", true, 0, 255), "0..200");
+    CHECK_EQ(from("-30", false, 0, 0), "-30..30");  // no range: symmetric
+    CHECK_EQ(from("{\"min\":5,\"max\":2}", true, 0, 1), "2..5");
+    CHECK_EQ(from("[1,3]", true, 0, 1), "1..3");
+    CHECK_EQ(from("null", true, 0, 1), "no");
+    CHECK_EQ(from("\"x\"", true, 0, 1), "no");
+    CHECK_EQ(from("[1]", true, 0, 1), "no");
+}
+
 TEST(model_conditions) {
     CHECK_EQ(resolvePath("mode", "/config", "/"), "/config/mode");
     CHECK_EQ(resolvePath("../config/enabled", "/lamp", "/"), "/config/enabled");

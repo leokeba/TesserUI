@@ -127,7 +127,7 @@ private:
         model::Access level = model::Access::None;  // unknown: nothing disabled
         std::string device;  // a remote node's id, for the token
     };
-    // Values outside the page that conditions test: one subscription at
+    // Values outside the page that conditions and bounds follow: one subscription at
     // their common ancestor (section 7.3).
     struct Watch {
         std::string path;
@@ -149,6 +149,13 @@ private:
         size_t bytes = 0;
         model::Toast toast = model::Toast::None;  // also toasted while logged
         lv_obj_t* box = nullptr;
+    };
+    // A control whose range is another value's (ui.bounds), and the one its
+    // schema gives, which that value scales.
+    struct Follow {
+        size_t bound;
+        double min, max;
+        bool ranged;
     };
     struct RowRef;
     using SchemaHandler = std::function<void(tesser::Status, JsonVariantConst)>;
@@ -269,6 +276,11 @@ private:
     void sync(Bound& b);
     void conditions(Bound& b);
     bool holds(const std::vector<model::Condition>& conds) const;
+    // Whether the page's own subscription brings `path`; what it doesn't is
+    // watched (watchOutside()). The value of either: unbound until read.
+    bool onPage(std::string_view path) const;
+    JsonVariantConst followed(std::string_view path) const;
+    void followBounds();
 
     // Writes and calls
     void write(Bound& b, const std::string& json);
@@ -297,7 +309,8 @@ private:
     void askLevel(const std::string& root);
     void signedIn(const model::Item& action, JsonVariantConst reply);
     bool allowed(const model::Item& item) const;
-    void watchConditions();
+    void watchOutside();
+    std::vector<std::string> outside(const model::Item& item) const;
     void watchNode();
     void readStub();
     void setOffline(bool offline);
@@ -390,6 +403,7 @@ private:
     bool refreshing_ = false;
     lv_timer_t* menuTimer_ = nullptr;
     std::vector<std::unique_ptr<Bound>> bound_;
+    std::vector<Follow> follows_;
     std::vector<std::unique_ptr<Fold>> folds_;
     bool cut_ = false;  // the page stopped for lack of memory, and says so
     std::vector<Draft> drafts_;
