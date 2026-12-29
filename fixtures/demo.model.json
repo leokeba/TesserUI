@@ -5293,6 +5293,20 @@
      "kind": "node",
      "path": "/peers/porch-lamp/lamp/on",
      "item": null
+    },
+    {
+     "kind": "node",
+     "path": "/motor",
+     "item": {
+      "name": "motor",
+      "path": "/motor",
+      "label": "Motor page",
+      "advanced": false,
+      "hidden": false,
+      "kind": "link",
+      "remote": false,
+      "online": true
+     }
     }
    ],
    "missing": [

@@ -178,7 +178,7 @@ m.object("pid").ui("advanced");
 | `format` | string | readout | `"%.1f"`-style formatting, printf subset: `%d %i %u %f %.Nf %e %g %s %%`. `"datetime"`: an instant, an integer of epoch seconds (milliseconds with `unit` `"ms"`) or an ISO 8601 string, shown as the browser's short local date and time (the LCD's `YYYY-MM-DD HH:MM`), "—" for 0 or an empty string; a read-only string that is already ISO 8601 is shown so without it (web). |
 | `placeholder` | string | text, number | Input placeholder. |
 | `confirm` | string | action, writable value | Asks this question before the call or write. |
-| `style` | string | action, read-only value | Actions: `primary`, `danger` or `quiet`. A read-only value: `warning` shows it as a warning callout, its label and value on a tinted background, usually with `visibleWhen` (TesserKIT's "no admin account" notice). |
+| `style` | string | action, read-only value | Actions: `primary`, `danger` or `quiet`. A read-only value: `warning` shows it as a warning callout, its label and value on a tinted background, usually with `visibleWhen` (TesserKIT's "no admin account" notice). `danger` on a read-only boolean turns its light red while true, for a fault, rather than green. |
 | `icon` | string | any | A name from TesserUI's built-in icon set (§9.3); unknown names are ignored. On a boolean field of a list element, it also marks the element's line while true (§4). |
 | `value` | number or string | action | The argument the action's button sends, instead of an input: `o.action("preset", ...).ui("value", 3)`. `"$now"` sends the browser's clock (milliseconds since 1970). |
 | `auth` | string | action | `"login"`: the action signing clients in (§7.4). `"whoami"`: the action telling a client its access level. |
@@ -447,6 +447,7 @@ field.card("Calibration").node("/calib");         // an auto-rendered subtree
 |---|---|
 | `{"node": path, ...}` | The subtree at `path`, rendered by the tier 0 and 1 rules. Extra keys are hints that override the schema's. |
 | `{"widget": w, "path": p, "label"?: s, ...}` | One widget for one path. |
+| `{"widget": "link", "path": p, "label"?: s}` | A link to the page of `p`, as an object with `ui.page` has. Nothing at `p` is read, neither its schema nor its values, so a view can point at a big subtree; without a `label`, its name. In C++: `card.widget("link", "/drivers/1", "Driver")`. |
 | `{"row": [items]}` | Items side by side (stacked on narrow screens). |
 | `{"card": label, "items": [items]}` | A card. A card holding one custom element doesn't repeat the node's label above it, unless the item gives a `label`. With `"wide": true`, the card spans the page's full width, on a row of its own; otherwise cards share columns at least 360 px wide. In C++, a hint on the page right after the card: `page.card("Recorder").widget("x-recorder", "/recorder"); page.hint("wide", true);`. |
 | `{"text": s}` | A paragraph. Plain text; `**bold**` is the only markup. |

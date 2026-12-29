@@ -6,7 +6,7 @@
 <!-- Before its first value, neither on nor off: an "off" there would be a
      guess. -->
 {#if leaf.widget === 'led'}
-  <span class="led" class:on={value === true} class:unknown={value === undefined} role="img" aria-label={value === true ? 'On' : 'Off'}></span>
+  <span class="led" class:on={value === true} class:danger={leaf.style === 'danger'} class:unknown={value === undefined} role="img" aria-label={value === true ? 'On' : 'Off'}></span>
 {:else}
   <input
     {id}
@@ -30,8 +30,11 @@
     background: var(--border);
     box-shadow: inset 0 0 0 1px #0002;
   }
+  .danger {
+    --lit: var(--danger);
+  }
   .led.on {
-    background: var(--ok);
-    box-shadow: 0 0 8px var(--ok);
+    background: var(--lit, var(--ok));
+    box-shadow: 0 0 8px var(--lit, var(--ok));
   }
 </style>

@@ -307,6 +307,17 @@ JsonDocument parsed(const char* json) {
 
 }  // namespace
 
+// Red while true: a read-only boolean styled as a danger, no other value.
+TEST(model_danger_lights) {
+    JsonDocument d = parsed(R"({"type":"boolean","ui":{"style":"danger"}})");
+    CHECK_EQ(buildLeaf("fault", "/fault", d.as<JsonObjectConst>(), "/").style, "danger");
+    d["writable"] = true;
+    CHECK_EQ(buildLeaf("fault", "/fault", d.as<JsonObjectConst>(), "/").style, "");
+    d["writable"] = false;
+    d["type"] = "string";
+    CHECK_EQ(buildLeaf("fault", "/fault", d.as<JsonObjectConst>(), "/").style, "");
+}
+
 // The demo's overview: each item is the web model's, in the same order.
 TEST(model_views_match_the_web) {
     JsonDocument fixture, golden;

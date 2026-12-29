@@ -399,7 +399,9 @@ export function buildLeaf(name: string, path: string, s: Schema, parent: string,
   leaf.editable = !!s.writable && ui(s, 'readonly') !== true;
   if (s.secret) leaf.secret = true;
   // A read-only value styled as a warning: a callout, usually with visibleWhen.
-  if (!leaf.editable && uiStr(s, 'style') === 'warning') leaf.style = 'warning';
+  // A boolean one styled as a danger: its light is red.
+  const style = uiStr(s, 'style');
+  if (!leaf.editable && (style === 'warning' || (style === 'danger' && s.type === 'boolean'))) leaf.style = style;
   leaf.widget = s.secret && leaf.editable && s.type === 'string' ? 'password' : inferWidget(s, s.type, leaf.editable);
   number(leaf, s);
   boundsHint(leaf, s, parent);
@@ -541,7 +543,7 @@ function fields(params: Schema, prefix: string, parent: string): Leaf[] {
   return out;
 }
 
-function link(name: string, path: string, s: Schema, parent: string): LinkItem {
+export function link(name: string, path: string, s: Schema, parent: string): LinkItem {
   const l: LinkItem = { ...base(name, path, s, parent), kind: 'link', remote: s.type === 'remote', online: s.online !== false };
   const summary = uiStr(s, 'summary');
   if (summary && s.type === 'object') l.summary = resolvePath(summary, path, nodeRoot);

@@ -1332,8 +1332,9 @@ void LvglUi::showView(const std::string& node, const std::string& id) {
 void LvglUi::nextPart() {
     while (viewAt_ < view_->parts.size()) {
         const model::ViewPart& part = view_->parts[viewAt_];
-        if (part.kind == model::ViewPart::Kind::Text) {
-            model::addViewPart(page_, *view_, viewAt_++, JsonObjectConst(), root_);
+        if (part.kind == model::ViewPart::Kind::Text || part.kind == model::ViewPart::Kind::Link) {
+            std::string root = rootOf(part.path);
+            model::addViewPart(page_, *view_, viewAt_++, JsonObjectConst(), root.empty() ? root_ : root);
             continue;
         }
         // Short of memory: what there is, and drawPage() says so.
@@ -1825,13 +1826,14 @@ void LvglUi::sync(Bound& b) {
             }
             break;
         case Widget::Led: {
-            // On: green with the web's glow (box-shadow 0 0 8px), kept
-            // inside what the row and card can draw.
+            // On: green (a danger, red) with the web's glow (box-shadow
+            // 0 0 8px), kept inside what the row and card can draw.
             bool on = v.as<bool>();
-            lv_obj_set_style_bg_color(b.control, on ? lv_palette_main(LV_PALETTE_GREEN) : lv_palette_main(LV_PALETTE_GREY), 0);
+            lv_color_t lit = lv_palette_main(item.style == "danger" ? LV_PALETTE_RED : LV_PALETTE_GREEN);
+            lv_obj_set_style_bg_color(b.control, on ? lit : lv_palette_main(LV_PALETTE_GREY), 0);
             lv_obj_set_style_shadow_width(b.control, on ? 8 : 0, 0);
             lv_obj_set_style_shadow_spread(b.control, 0, 0);
-            lv_obj_set_style_shadow_color(b.control, lv_palette_main(LV_PALETTE_GREEN), 0);
+            lv_obj_set_style_shadow_color(b.control, lit, 0);
             lv_obj_set_style_shadow_opa(b.control, LV_OPA_50, 0);
             break;
         }

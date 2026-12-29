@@ -156,7 +156,7 @@ describe('demo: views (DESIGN §8)', () => {
     expect(v.missing).toEqual(['/peers/heliostat-3/lamp/on', '/peers/kitchen-lamp/lamp/on', '/peers/porch-lamp/lamp/on']);
     // The element wants its whole subtree; of the root, only what it shows.
     expect(v.specs).toEqual([{ path: '/', keys: 'lamp,sensors,motor,sequence', depth: undefined }]);
-    expect(viewModelItems(v.items).map((i) => i.path)).toEqual(['/lamp/power', '/sensors/temperature', '/motor', '/sequence']);
+    expect(viewModelItems(v.items).map((i) => i.path)).toEqual(['/lamp/power', '/sensors/temperature', '/motor', '/sequence', '/motor']);
   });
   it('labels repeated items with the peer and subscribes per node', () => {
     const root = structuredClone(demo.schema) as Schema;
@@ -184,6 +184,18 @@ describe('demo: wide cards', () => {
     expect(v.items[1]).toMatchObject({ kind: 'node', item: { kind: 'section', label: 'Motor' }, wide: true });
     expect(v.items[2]).toMatchObject({ kind: 'card', label: 'Sky' });
     expect('wide' in v.items[2] && v.items[2].wide).toBeFalsy();
+  });
+});
+
+describe('demo: links in views', () => {
+  it('links to a page without reading it', () => {
+    const page: ViewPage = { id: 'l', label: 'L', items: [{ card: 'Lamp', items: [{ node: '/lamp/on' }, { widget: 'link', path: '/nowhere/bigTree' }, { widget: 'link', path: '/motor', label: 'Its motor', icon: 'motor' }] }] };
+    const v = buildView(page, demo.schema);
+    expect(v.missing).toEqual([]);
+    expect(v.specs).toEqual([{ path: '/lamp/on', depth: 0 }]);
+    expect(v.items[0]).toMatchObject({
+      items: [{}, { item: { kind: 'link', path: '/nowhere/bigTree', label: 'Big tree' } }, { item: { kind: 'link', path: '/motor', label: 'Its motor', icon: 'motor', remote: false } }],
+    });
   });
 });
 

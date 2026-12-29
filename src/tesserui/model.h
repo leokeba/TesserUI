@@ -274,9 +274,9 @@ Item buildLeaf(std::string_view name, std::string_view path, JsonObjectConst sch
 // after the other. Built part by part, each from its own schema read, so that
 // no schema larger than a part's is held.
 struct ViewPart {
-    enum class Kind : uint8_t { Node, Text, Each };
+    enum class Kind : uint8_t { Node, Text, Each, Link };
     Kind kind = Kind::Node;
-    std::string path;   // the node, or the object whose children Each repeats for
+    std::string path;   // the node, Link's page (no schema needed), or the object whose children Each repeats for
     std::string label;  // Text: the paragraph; else the label an Each gave
     std::string doc;    // the item (hints), or the one Each repeats, as JSON
     int card = -1;      // in View::cards; -1: none

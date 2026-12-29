@@ -636,6 +636,7 @@ Demo::Demo()
     overview.hint("wide", true);  // the timeline wants the width
     overview.text("Live values from **every** node.");
     overview.each("/peers", "$/lamp/on");
+    overview.widget("link", "/motor", "Motor page");
     // A view whose only item is a custom element: a custom page.
     views.page("sky", "Sky").widget("x-sun-dial", "/sky");
     views.page("mirror", "Mirror").widget("x-sky", "/sky").hint("script", "/ext/sky.js");

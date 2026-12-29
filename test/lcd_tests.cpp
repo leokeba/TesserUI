@@ -1273,6 +1273,12 @@ TEST(lcd_view_shows_several_nodes) {
     // A node that is off, or without such a path.
     CHECK(g.screen.label("kitchen-lamp: unavailable") != nullptr);
     CHECK(g.screen.label("heliostat-3: unavailable") != nullptr);
+    // A link opens its page; back is the view again.
+    g.tap("Motor page");
+    CHECK_EQ(g.ui.current(), "/motor");
+    g.ui.back();
+    g.screen.run(400, g.each);
+    CHECK_EQ(g.ui.current(), "/_ui/overview");
     // Leaving gives every subscription back.
     g.ui.back();
     g.screen.run(400, g.each);

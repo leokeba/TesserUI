@@ -616,8 +616,12 @@ struct Builder {
         leaf.editable = writable && !readonly;
         if (s["secret"].as<bool>()) leaf.secret = true;
         // A read-only value styled as a warning: a callout.
+        // A boolean one styled as a danger: its light is red.
         const char* style = uiStr(s, "style");
-        if (!leaf.editable && style && strcmp(style, "warning") == 0) leaf.style = "warning";
+        if (!leaf.editable && style &&
+            (strcmp(style, "warning") == 0 || (strcmp(style, "danger") == 0 && leaf.type == NodeType::Boolean))) {
+            leaf.style = style;
+        }
         std::vector<Option> options;
         optionsOf(s, options);
         if (leaf.secret && leaf.editable && leaf.type == NodeType::String) {
@@ -1311,6 +1315,8 @@ void flatten(View& v, JsonObjectConst doc, std::string_view child, std::string_v
     if (!path) return;
     part.path = viewed(path, v.node, child);
     part.label = std::string(label);
+    const char* widget = str(doc, "widget");
+    if (widget && strcmp(widget, "link") == 0) part.kind = ViewPart::Kind::Link;
     part.doc = jsonOf(doc);
     out.push_back(std::move(part));
 }
@@ -1437,6 +1443,19 @@ void addViewPart(Page& page, View& view, size_t i, JsonObjectConst s, std::strin
     const char* given = str(doc.as<JsonObjectConst>(), "label");
     std::string label = given ? std::string(given) : part.label;
     std::string name(lastSegment(part.path));
+    if (part.kind == ViewPart::Kind::Link) {
+        // Nothing of its page is read: only the item's own hints.
+        JsonDocument to, over;
+        to["type"] = "object";
+        s = to.as<JsonObjectConst>();
+        if (hintsOver(s, doc.as<JsonObjectConst>(), over)) s = over.as<JsonObjectConst>();
+        Builder links;
+        links.root = std::string(root);
+        item = links.link(name, part.path, s, parentPath(part.path));
+        if (!label.empty()) item.label = label;
+        cardFor(page, view, part.card).items.push_back(std::move(item));
+        return;
+    }
     if (s.isNull()) {
         item.kind = ItemKind::Text;
         item.label = (label.empty() ? humanize(name) : label) + ": unavailable";

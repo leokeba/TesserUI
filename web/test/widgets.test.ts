@@ -61,6 +61,10 @@ describe('warnings (DESIGN §5.2)', () => {
     expect(leaf({ type: 'string', ui: { style: 'warning' } }).style).toBe('warning');
     expect(leaf({ type: 'boolean', ui: { style: 'warning' } }).style).toBe('warning');
     expect(leaf({ type: 'string', writable: true, ui: { style: 'warning' } }).style).toBeUndefined();
+    // A fault: a red light, of read-only booleans only.
+    expect(leaf({ type: 'boolean', ui: { style: 'danger' } }).style).toBe('danger');
+    expect(leaf({ type: 'boolean', writable: true, ui: { style: 'danger' } }).style).toBeUndefined();
+    expect(leaf({ type: 'string', ui: { style: 'danger' } }).style).toBeUndefined();
     expect(leaf({ type: 'string', ui: { style: 'danger' } }).style).toBeUndefined();
   });
 });

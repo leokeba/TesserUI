@@ -1,7 +1,7 @@
 // Views (DESIGN.md §8): explicit pages served at /_ui, combining values
 // from anywhere in the tree, peers included.
 
-import { buildLeaf, buildSection, depthOf, isElement, type Item, type Leaf } from './model';
+import { buildLeaf, buildSection, depthOf, isElement, link, type Item, type Leaf } from './model';
 import { accessAt, joinPath, parentPath, remoteOf, schemaAt, segments, type Hint, type Schema } from './schema';
 import { commonAncestor, type SubSpec } from '../store/subs';
 
@@ -130,6 +130,11 @@ export function buildView(page: ViewPage, root: Schema): View {
     }
     const path = doc.node ?? doc.path;
     if (path === undefined) return [];
+    // A link to the path's page: nothing of it is read.
+    if (doc.widget === 'link') {
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      return [{ kind: 'node', path, item: link(name, path, withHints({ type: 'object', label }, doc), parentPath(path)) }];
+    }
     return [leafOrSection(path, doc, level, label)];
   };
 
