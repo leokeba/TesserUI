@@ -2649,3 +2649,85 @@ TEST(lcd_timezone) {
     c = r.screen.control("Time zone");
     CHECK(c && lv_dropdown_get_text(c) && std::string(lv_dropdown_get_text(c)) == "XYZ-7:20");
 }
+
+namespace {
+
+// A node with actions of its own (ui.placement "node"), one behind a
+// condition, on a screen of any width.
+struct ActsRig {
+    Secure node;
+    int restarts = 0, blinks = 0;
+    bool idle = true;
+    lcd::Screen screen;
+    tesser::LocalClient client{node.api};
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [this] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    ActsRig(int32_t w, int32_t h) : screen(w, h) {
+        auto& sys = node.api.object("sys");
+        sys.value("idle", idle);
+        sys.action("restart", [this] { restarts++; }).ui("confirm", "Restart?").ui("placement", "node");
+        sys.object("board").action("identify", [this] { blinks++; }).ui("placement", "node").ui("enabledWhen", "/sys/idle=true");
+        sys.action("other", [] {});
+        client.setAccess(tesser::Access::User);
+        ui.begin("/");
+        screen.run(300, each);
+    }
+    void tap(const char* text) {
+        lv_obj_t* l = screen.label(text);
+        CHECK(l != nullptr);
+        if (!l) printf("  no label \"%s\"\n", text);
+        if (l) screen.tap(l, each);
+        screen.run(400, each);
+    }
+};
+
+}  // namespace
+
+// The node's menu, from any page: its node-wide actions, with their question
+// and their conditions; back to the page after.
+TEST(lcd_node_menu) {
+    ActsRig r(320, 240);
+    r.ui.open("/settings");
+    r.screen.run(400, r.each);
+    CHECK(r.screen.label("user") != nullptr);  // room for the account too
+    r.tap(LV_SYMBOL_BARS);
+    CHECK(r.screen.label("Other") == nullptr);
+    CHECK(r.screen.label("Sign in") == nullptr);
+    r.tap("Restart");
+    CHECK_EQ(r.restarts, 0);
+    r.tap("OK");
+    CHECK_EQ(r.restarts, 1);
+    r.tap("Identify");
+    CHECK_EQ(r.blinks, 1);
+    tesser::LocalClient other(r.node.api);
+    other.set("/sys/idle", "false");
+    other.process();
+    r.screen.run(400, r.each);
+    r.tap("Identify");  // its condition is on a value of another page
+    CHECK_EQ(r.blinks, 1);
+    r.tap(LV_SYMBOL_BARS);  // again: closed
+    CHECK_EQ(r.ui.current(), "/settings");
+}
+
+// A narrow screen: the account is in the menu, and the title has its room on
+// one line.
+TEST(lcd_node_menu_narrow) {
+    ActsRig r(135, 240);
+    r.ui.open("/settings");
+    r.screen.run(400, r.each);
+    CHECK(r.screen.label("user") == nullptr);
+    lv_obj_t* title = r.screen.label(LV_SYMBOL_LEFT);
+    title = title ? lv_obj_get_child(lv_obj_get_parent(lv_obj_get_parent(title)), 1) : nullptr;
+    CHECK(title && lv_obj_check_type(title, &lv_label_class));
+    if (title) {
+        CHECK(lv_obj_get_width(title) >= 50);
+        CHECK(lv_obj_get_height(title) <= 24);
+    }
+    r.tap(LV_SYMBOL_BARS);
+    CHECK(r.screen.label("Restart") != nullptr);
+    r.tap("Signed in: user");
+    CHECK(r.screen.control("Password") != nullptr);
+}

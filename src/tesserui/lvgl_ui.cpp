@@ -96,7 +96,7 @@ LvglUi::LvglUi(tesser::ApiClient& client, lv_display_t* display)
     });
     access_.onChange([this, alive] {
         if (alive.expired()) return;
-        updateSignIn();
+        updateHeader();
         for (auto& b : bound_) conditions(*b);
     });
 }

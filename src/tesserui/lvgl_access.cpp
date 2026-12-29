@@ -1,5 +1,6 @@
-// Access levels and signing in (section 7.4): what a node says of this
-// client, and what the page and its header do with it.
+// Access levels and signing in (section 7.4), and the node's menu (section
+// 6.7): what a node says of this client, and what the page and its header do
+// with it.
 #include "tesserui/lvgl_internal.h"
 
 #if __has_include(<lvgl.h>)
@@ -51,21 +52,26 @@ void NodeAccess::discover(const std::string& root, int depth) {
             a->asked = false;  // tried again on the next screen
             return;
         }
-        std::function<void(JsonObjectConst, const std::string&)> walk = [&](JsonObjectConst o, const std::string& at) {
+        using Walk = std::function<void(JsonObjectConst, const std::string&, model::Access)>;
+        Walk walk = [&](JsonObjectConst o, const std::string& at, model::Access above) {
+            if (const char* access = o["access"]) above = model::higher(above, model::parseAccess(access));
             for (JsonPairConst kv : o["children"].as<JsonObjectConst>()) {
                 JsonObjectConst c = kv.value();
                 std::string p = model::joinPath(at, kv.key().c_str());
                 const char* type = c["type"];
                 const char* auth = c["ui"]["auth"];
                 if (type && strcmp(type, "object") == 0) {
-                    walk(c, p);
-                } else if (type && strcmp(type, "action") == 0 && auth) {
-                    if (strcmp(auth, "login") == 0) a->login = p;
-                    if (strcmp(auth, "whoami") == 0) a->whoami = p;
+                    walk(c, p, above);
+                } else if (type && strcmp(type, "action") == 0) {
+                    const char* placement = c["ui"]["placement"];
+                    if (auth && strcmp(auth, "login") == 0) a->login = p;
+                    if (auth && strcmp(auth, "whoami") == 0) a->whoami = p;
+                    if (placement && strcmp(placement, "node") == 0) a->actions.push_back({p, above});
                 }
             }
         };
-        walk(body.as<JsonObjectConst>(), root);
+        a->actions.clear();
+        walk(body.as<JsonObjectConst>(), root, model::Access::None);
         if (changed_) changed_();
         askLevel(root);
     }, q);
@@ -94,20 +100,92 @@ bool LvglUi::allowed(const Item& item) const {
 }
 
 void LvglUi::ensureAuth() {
-    updateSignIn();
+    updateHeader();
     access_.ask(nodeRoot());
 }
 
-// The header's button: "Sign in", or the level once known above public.
-void LvglUi::updateSignIn() {
+namespace {
+
+const char* levelShown(const lcd::NodeAccess::Node& n) {
+    bool in = n.level == model::Access::User || n.level == model::Access::Admin;
+    return in ? model::toString(n.level) : nullptr;
+}
+
+}  // namespace
+
+// The header's buttons: "Sign in", or the level once known above public, and
+// the node's menu. A narrow screen has room for one beside the title: the
+// menu, which has the other then.
+void LvglUi::updateHeader() {
     if (!signIn_) return;
-    lcd::NodeAccess::Node* a = access_.find(nodeRoot());
-    bool show = a && !a->login.empty();
-    lv_obj_set_hidden(signIn_, !show);
-    focus_.header(signIn_, show);
-    if (!show) return;
-    bool in = a->level == model::Access::User || a->level == model::Access::Admin;
-    setLabel(lv_obj_get_child(signIn_, 0), in ? model::toString(a->level) : "Sign in");
+    const lcd::NodeAccess::Node* a = access_.find(nodeRoot());
+    bool login = a && !a->login.empty();
+    bool menu = a && (!a->actions.empty() || (login && narrow()));
+    bool signIn = login && !narrow();
+    lv_obj_set_hidden(signIn_, !signIn);
+    focus_.header(signIn_, signIn);
+    lv_obj_set_hidden(nodeButton_, !menu);
+    focus_.header(nodeButton_, menu);
+    if (!signIn) return;
+    const char* level = levelShown(*a);
+    setLabel(lv_obj_get_child(signIn_, 0), level ? level : "Sign in");
+}
+
+bool LvglUi::narrow() const { return lv_display_get_horizontal_resolution(display_) < 300; }
+
+void LvglUi::openActions() {
+    if (!route_.empty() && route_.back().actions) {
+        back();
+        return;
+    }
+    std::string node = nodeRoot();
+    Route r = Route::to(node, node == root_ ? std::string() : node);
+    r.actions = true;
+    r.title = node == root_ ? rootLabel_ : node.substr(node.rfind('/') + 1);
+    route_.push_back(std::move(r));
+    requestShow();
+}
+
+// The node's menu, as a page: each action's schema read in turn, then a
+// button for each, as on its own page.
+void LvglUi::showActions(size_t next) {
+    const lcd::NodeAccess::Node* a = access_.find(nodeRoot());
+    if (a && next < a->actions.size()) {
+        lcd::NodeAccess::Node::Action found = a->actions[next];
+        schema(found.path, 2, [this, next, found](Status s, JsonVariantConst body) {
+            if (s == Status::Ok) {
+                Item item = model::buildLeaf(found.path.substr(found.path.rfind('/') + 1), found.path, body.as<JsonObjectConst>(),
+                                             model::parentPath(found.path), nodeRoot(), found.above);
+                if (!item.hidden) page_.actions.push_back(std::move(item));
+            }
+            showActions(next + 1);
+        });
+        return;
+    }
+    loading_ = false;
+    lv_obj_clean(content_);
+    // None of the node's values come with this page: those its actions'
+    // conditions follow are watched.
+    page_.path = nodeRoot();
+    page_.hasKeys = true;
+    if (a && !a->login.empty() && narrow()) {
+        lv_obj_t* b = lv_button_create(content_);
+        lv_obj_set_width(b, LV_PCT(100));
+        lv_obj_t* l = lv_label_create(b);
+        const char* level = levelShown(*a);
+        setLabel(l, level ? std::string("Signed in: ") + level : std::string("Sign in"));
+        lv_obj_center(l);
+        lv_obj_add_event_cb(b, [](lv_event_t* e) { static_cast<LvglUi*>(lv_event_get_user_data(e))->openSignIn(); }, LV_EVENT_CLICKED, this);
+        focusable(b);
+    } else if (page_.actions.empty()) {
+        message("Nothing to show here.", false);
+    }
+    for (const Item& item : page_.actions) action(content_, item);
+    focus_.first();
+    filled(0);
+    syncAll();
+    watchOutside();
+    watchNode();
 }
 
 // The login action's fields and its button (TesserKIT hides it), as a page.
@@ -139,6 +217,7 @@ void LvglUi::signedIn(const Item& action, JsonVariantConst reply) {
     // the user was.
     if (a) access_.askLevel(root);
     if (!route_.empty() && route_.back().signIn) route_.pop_back();
+    if (!route_.empty() && route_.back().actions) route_.pop_back();
     if (root == root_) refreshMenu();
     requestShow();
 }

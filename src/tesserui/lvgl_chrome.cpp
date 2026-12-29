@@ -42,13 +42,13 @@ void LvglUi::chrome() {
     lv_obj_set_flex_align(header_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_hor(header_, 4, 0);
     lv_obj_set_style_pad_ver(header_, 0, 0);
-    lv_obj_set_style_pad_column(header_, 6, 0);
+    lv_obj_set_style_pad_column(header_, m_.compact ? 3 : 6, 0);
     lv_obj_set_style_radius(header_, 0, 0);
     lv_obj_set_style_border_width(header_, 0, 0);
     lv_obj_set_scrollable(header_, false);
 
     backButton_ = lv_button_create(header_);
-    lv_obj_set_size(backButton_, m_.compact ? 30 : 40, m_.header - 8);
+    lv_obj_set_size(backButton_, m_.compact ? 26 : 40, m_.header - 8);
     lv_obj_t* arrow = lv_label_create(backButton_);
     setLabel(arrow, LV_SYMBOL_LEFT);
     lv_obj_center(arrow);
@@ -62,6 +62,9 @@ void LvglUi::chrome() {
     if (!m_.compact) lv_obj_set_style_text_font(title_, &lv_font_montserrat_16, 0);
 #endif
     setLabel(title_, "");
+    // One line, ending in dots: with no room for a word, it would wrap by
+    // the letter.
+    lv_obj_set_height(title_, lv_font_get_line_height(lv_obj_get_style_text_font(title_, LV_PART_MAIN)));
 
     signIn_ = lv_button_create(header_);
     lv_obj_set_height(signIn_, m_.header - 8);
@@ -72,11 +75,19 @@ void LvglUi::chrome() {
     lv_obj_add_event_cb(signIn_, onChrome, LV_EVENT_CLICKED, this);
     lv_obj_set_hidden(signIn_, true);
 
+    nodeButton_ = lv_button_create(header_);
+    lv_obj_set_size(nodeButton_, m_.compact ? 24 : 36, m_.header - 8);
+    lv_obj_t* bars = lv_label_create(nodeButton_);
+    setLabel(bars, LV_SYMBOL_BARS);
+    lv_obj_center(bars);
+    lv_obj_add_event_cb(nodeButton_, onChrome, LV_EVENT_CLICKED, this);
+    lv_obj_set_hidden(nodeButton_, true);
+
     dot_ = lv_obj_create(header_);
     lv_obj_set_size(dot_, 10, 10);
     lv_obj_set_style_radius(dot_, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_border_width(dot_, 0, 0);
-    lv_obj_set_style_margin_right(dot_, 4, 0);
+    lv_obj_set_style_margin_right(dot_, m_.compact ? 0 : 4, 0);
     connection(true);
 
     content_ = lv_obj_create(screen_);
@@ -155,6 +166,8 @@ void LvglUi::onChrome(lv_event_t* e) {
         ui->requestShow();
     } else if (target == ui->signIn_) {
         ui->openSignIn();
+    } else if (target == ui->nodeButton_) {
+        ui->openActions();
     }
 }
 

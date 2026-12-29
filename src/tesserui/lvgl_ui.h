@@ -90,6 +90,7 @@ private:
         std::string title;
         model::Access above = model::Access::None;  // what the page's ancestors require
         bool signIn = false;  // the node's login action, drawn even when hidden
+        bool actions = false;  // the node's own menu: its node-wide actions
         // Adding to a list (lvgl_adding.cpp), `keyField` naming its elements:
         model::Str suggest;  // the action whose rows are shown to pick from
         bool fresh = false;  // a new element's draft
@@ -282,7 +283,10 @@ private:
     void ensureEvents();
     void ensureAuth();
     void openSignIn();
-    void updateSignIn();
+    void updateHeader();
+    bool narrow() const;  // no room for more than a button beside the title
+    void openActions();
+    void showActions(size_t next = 0);
     void signedIn(const model::Item& action, JsonVariantConst reply);
     bool allowed(const model::Item& item) const;
     void watchOutside();
@@ -386,6 +390,7 @@ private:
     bool listEditable_ = false;
     SignInHandler onSignIn_;
     lv_obj_t* signIn_ = nullptr;      // the header's sign-in button
+    lv_obj_t* nodeButton_ = nullptr;  // and the node's menu
     Watch watch_;                     // conditions' values outside the page
     std::string stubPath_;            // a remote node's stub, watched for its online state
     bool offline_ = false;

@@ -446,6 +446,10 @@ void LvglUi::showPage() {
     setTitle(!r.title.empty() ? r.title : last.empty() ? rootLabel_ : model::humanize(last));
     message("Loading...", false);
     loading_ = true;
+    if (r.actions) {
+        showActions();
+        return;
+    }
     if (!r.suggest.empty()) {
         showSuggestions();
         return;

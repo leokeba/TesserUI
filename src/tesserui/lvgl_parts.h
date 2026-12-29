@@ -170,7 +170,8 @@ private:
 };
 
 // Who this client is to each node (section 7.4): the actions a node's schema
-// marks as its login and whoami, and the level whoami answers.
+// marks as its login and whoami, and the level whoami answers. The same read
+// finds the node-wide actions (section 6.7).
 class NodeAccess {
 public:
     struct Node {
@@ -180,13 +181,18 @@ public:
         std::string whoami;  // the whoami action's path
         model::Access level = model::Access::None;  // unknown: nothing disabled
         std::string device;  // a remote node's id, for the token
+        struct Action {
+            std::string path;
+            model::Access above;  // what its ancestors require
+        };
+        std::vector<Action> actions;  // those with ui.placement "node"
     };
 
     explicit NodeAccess(tesser::ApiClient& client) : client_(client), alive_(std::make_shared<int>(0)) {}
     NodeAccess(const NodeAccess&) = delete;
     NodeAccess& operator=(const NodeAccess&) = delete;
 
-    // Called when a node's login or level is learned.
+    // Called when a node's actions or level are learned.
     void onChange(std::function<void()> handler) { changed_ = std::move(handler); }
     // Reads the node's schema, then its level, the first time.
     void ask(const std::string& root);

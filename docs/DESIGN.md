@@ -190,7 +190,7 @@ m.object("pid").ui("advanced");
 | `readonly` | flag | value | Shown as a readout even though writable. |
 | `card` | flag | object | Its own card even when nested (§6.1). |
 | `page` | flag | object | Its own page or route instead of inline (§6); with sub-entries, their index (§6.3). |
-| `placement` | string | action | `"node"`: also in the header's node menu, on every page (§6.7). Web only; the LCD *(later)*. |
+| `placement` | string | action | `"node"`: also in the header's node menu, on every page (§6.7). |
 | `summary` | string | object | A value below it, relative to it (`"status/state"`; a leading `/` from the node's root), shown under its label on the row that opens it (an index's, §6.3), formatted as its readout would be (labels, `unit`, `format`), booleans as On or Off. The page with the row watches it through its own subscription, whose `keys` and `depth` reach it. |
 | `tabs` | flag | object | Child objects as tabs. |
 | `inline` | flag | object | Children on one row (a compact group, such as x/y/z). |
@@ -255,7 +255,7 @@ A node's UI is a **menu** of pages rather than one page of every card.
 
 - The menu (§6.3) is the root screen. Selecting an entry opens its page full-screen. On screens ≥ 800 px wide, cards may be shown side by side like the web.
 - Sub-sections are headings on the scrolling page; collapsible groups and `tabs` become sub-pages.
-- A header shows the page label, a back button and the connection state.
+- A header shows the page label on one line, a back button, the sign-in button, the node menu (§6.7) and the connection state.
 
 ### 6.5 Nodes as tabs (web)
 
@@ -289,9 +289,11 @@ Setting up many nodes alike (a field of heliostats, the lamps of a show) means m
 - **When some node is offline or refused,** one `warn` toast says so, at the path's labels: "Lamp › Brightness: Applied to 1 of 3 other nodes. kitchen-lamp: offline". It comes once a burst of writes, such as a drag, has been quiet for half a second. Absent nodes only show on their tabs: nodes that differ are expected.
 - **The switch** is the header's button beside the tabs (at the end of their row on a phone, §6.2), solid while on. It starts off on each load, since a change sent to every node by mistake costs more than a click, and turning it off clears the marks.
 
-### 6.7 Node actions (web)
+### 6.7 Node actions
 
 Some actions concern the whole node, wherever the user is: restarting it, making it blink to find it. `ui.placement: "node"` on an action lists it also in the **node menu**, a `⋮` button at the end of the header (on a phone, its first row) that opens the shown node's node-wide actions, each a button as on its own page (`ui.confirm`, `ui.style`, its conditions and access level). It stays where it is too (`/sys/restart` beside `/sys`'s title).
+
+On the LCD, a button of the header opens them as a page, each read when it opens; pressed again, it goes back. They're found by the read that looks for the sign-in action (§7.4). On a screen narrower than 300 px, the header has no room for the sign-in button beside the title: it is the page's first button. What follows is the web's.
 
 - **Where they're found:** in the shown node's schema as read so far, its root at `depth` 3 (§7.2): an action at most three levels below the root (`/sys/board/identify`) is always found; a deeper one only once its page has been read. Not in other nodes' trees.
 - **Conditions:** every page follows their `visibleWhen` and `enabledWhen` paths, as it does its own items'. Their errors are toasts.
