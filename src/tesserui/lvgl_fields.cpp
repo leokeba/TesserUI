@@ -283,7 +283,7 @@ struct LvglUi::Widgets::Flags {
         if (b.forAction) return;
         if (!(b.draft && ui.drafts_[b.draft - 1].action) && ui.valueAt(b.item->path).isUnbound()) {
             lv_obj_set_state(target, LV_STATE_CHECKED, !lv_obj_has_state(target, LV_STATE_CHECKED));
-            ui.toast(b.item->label + ": not read yet", true);
+            ui.toast(b.item->label + ": not read yet");
             return;
         }
         ui.commit(b, read(b));

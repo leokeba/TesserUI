@@ -46,7 +46,7 @@ void LvglUi::restore(Bound& b) {
 
 bool LvglUi::offlineRefused(const std::string& what) {
     if (!offline_) return false;
-    toast(what + ": the node is offline", true);
+    toast(what + ": the node is offline");
     return true;
 }
 
@@ -105,11 +105,8 @@ void LvglUi::write(Bound& b, const std::string& json) {
                     if (rb.pending > 0 || rb.sent != written) return;
                     JsonDocument doc;
                     // Only its own toast goes, not one shown since.
-                    if (toast_ && deserializeJson(doc, written) == DeserializationError::Ok &&
-                        doc.as<JsonVariantConst>() == back &&
-                        strcmp(lv_label_get_text(toastLabel_), kUnconfirmedWrite) == 0) {
-                        lv_obj_set_hidden(toast_, true);
-                        toastUntil_ = 0;
+                    if (deserializeJson(doc, written) == DeserializationError::Ok && doc.as<JsonVariantConst>() == back) {
+                        toasts_.hide(kUnconfirmedWrite);
                     }
                     setValueAt(path, back);
                     rb.shown.clear();  // show the read-back, as the restore does
@@ -132,7 +129,7 @@ void LvglUi::write(Bound& b, const std::string& json) {
     });
     if (!sent) {
         b.pending--;
-        toast(b.item->label + ": not sent", true);
+        toast(b.item->label + ": not sent");
         b.shown.clear();
         sync(b);
     }
@@ -213,7 +210,7 @@ void LvglUi::call(Bound& b, const std::string& arg) {
     if (!sent) {
         b.pending--;
         if (!hold) lv_obj_remove_state(b.button, LV_STATE_DISABLED);
-        toast(b.item->label + ": not sent", true);
+        toast(b.item->label + ": not sent");
     }
 }
 
@@ -424,7 +421,7 @@ void LvglUi::submitDraft(size_t d) {
         if (!sent) {
             g.busy = false;
             lv_obj_remove_state(g.apply, LV_STATE_DISABLED);
-            toast(g.item->label + ": not sent", true);
+            toast(g.item->label + ": not sent");
         }
     };
     if (question.empty()) {

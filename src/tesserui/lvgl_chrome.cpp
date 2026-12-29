@@ -1,5 +1,5 @@
-// What surrounds a page: the header, messages, toasts, questions, the
-// keyboard, the focus of an encoder, styles and the font's look-alikes.
+// What surrounds a page: the header, messages, the keyboard under its field,
+// what a back button does, styles.
 #include "tesserui/lvgl_internal.h"
 
 #if __has_include(<lvgl.h>)
@@ -89,102 +89,14 @@ void LvglUi::chrome() {
     lv_obj_set_style_border_width(content_, 0, 0);
     lv_obj_set_scroll_dir(content_, LV_DIR_VER);
 
-    keyboard_ = lv_keyboard_create(screen_);
-    lv_obj_set_ignore_layout(keyboard_, true);
-    lv_obj_set_hidden(keyboard_, true);
-    lv_obj_set_size(keyboard_, LV_PCT(100), LV_PCT(50));
-    lv_obj_align(keyboard_, LV_ALIGN_BOTTOM_MID, 0, 0);
-
-    toast_ = lv_obj_create(lv_display_get_layer_top(display_));
-    lv_obj_set_size(toast_, LV_PCT(90), LV_SIZE_CONTENT);
-    lv_obj_align(toast_, LV_ALIGN_BOTTOM_MID, 0, -8);
-    lv_obj_set_style_pad_all(toast_, 8, 0);
-    lv_obj_set_scrollable(toast_, false);
-    lv_obj_set_clickable(toast_, false);
-    toastLabel_ = lv_label_create(toast_);
-    lv_obj_set_width(toastLabel_, LV_PCT(100));
-    lv_label_set_long_mode(toastLabel_, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_hidden(toast_, true);
-}
-
-// Text in the UI's font: characters it has no glyph for become their ASCII
-// look-alikes (a minus sign, dashes, curly quotes, accented letters), so a
-// device's "Jog −" doesn't show a box. A font that has them keeps them.
-std::string LvglUi::fit(std::string_view t) const {
-    bool ascii = true;
-    for (char c : t) {
-        if (static_cast<uint8_t>(c) >= 0x80) ascii = false;
-    }
-    if (ascii || !font_) return std::string(t);
-    std::string out;
-    for (size_t i = 0; i < t.size();) {
-        uint8_t c = static_cast<uint8_t>(t[i]);
-        size_t n = c < 0x80 ? 1 : c >> 5 == 6 ? 2 : c >> 4 == 14 ? 3 : c >> 3 == 30 ? 4 : 1;
-        if (i + n > t.size()) n = 1;
-        uint32_t cp = n == 1 ? c : n == 2 ? c & 0x1F : n == 3 ? c & 0x0F : c & 0x07;
-        for (size_t k = 1; k < n; k++) cp = (cp << 6) | (static_cast<uint8_t>(t[i + k]) & 0x3F);
-        lv_font_glyph_dsc_t dsc;
-        if (n == 1 || lv_font_get_glyph_dsc(font_, &dsc, cp, 0)) {
-            out.append(t.substr(i, n));
-        } else {
-            out += lookalike(cp, t.substr(i, n));
-        }
-        i += n;
-    }
-    return out;
-}
-
-std::string LvglUi::lookalike(uint32_t cp, std::string_view original) {
-    switch (cp) {
-        case 0x2212: case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2015: return "-";
-        case 0x2018: case 0x2019: case 0x201A: case 0x2032: return "'";
-        case 0x201C: case 0x201D: case 0x201E: case 0x2033: return "\"";
-        case 0x2026: return "...";
-        case 0x00A0: case 0x202F: case 0x2009: return " ";
-        case 0x00D7: return "x";
-        case 0x00F7: return "/";
-        case 0x2264: return "<=";
-        case 0x2265: return ">=";
-        case 0x2260: return "!=";
-        case 0x00B1: return "+/-";
-        case 0x2192: return "->";
-        case 0x2190: return "<-";
-        case 0x00B5: case 0x03BC: return "u";
-        case 0x03A9: case 0x2126: return "Ohm";
-        case 0x00B2: return "2";
-        case 0x00B3: return "3";
-        case 0x00B7: case 0x2022: return "*";
-        case 0x00AB: return "<<";
-        case 0x00BB: return ">>";
-        case 0x00E6: return "ae";
-        case 0x0153: return "oe";
-        case 0x00DF: return "ss";
-        default: break;
-    }
-    // Latin letters with accents: the letter.
-    static const char* const latin1 = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    if (cp >= 0xC0 && cp <= 0xFF) return std::string(1, latin1[cp - 0xC0]);
-    return std::string(original);  // nothing better: the font's placeholder
+    keyboard_.create(screen_);
+    toasts_.create(lv_display_get_layer_top(display_), font_);
 }
 
 void LvglUi::setLabel(lv_obj_t* label, const char* text) {
     std::string t = fit(text ? text : "");
     lv_label_set_text(label, t.c_str());
 }
-
-// Into the page's group, once an encoder or a keypad uses it (group()): on
-// a touchscreen alone, the group's focus would show a cursor in a field.
-void LvglUi::focusable(lv_obj_t* obj) {
-    if (!useGroup_) return;
-    lv_group_add_obj(group_, obj);
-    lv_obj_set_scroll_on_focus(obj, true);
-    outline(obj);
-    if (!firstFocus_) firstFocus_ = obj;
-}
-
-// Where the focus is, always: the theme outlines only what keys focused,
-// not what the UI focuses itself (a page's first control).
-void LvglUi::outline(lv_obj_t* obj) { lv_obj_add_style(obj, &outlineStyle_, LV_STATE_FOCUSED); }
 
 void LvglUi::initStyles() {
     if (styled_) return;
@@ -215,65 +127,23 @@ void LvglUi::initStyles() {
     lv_style_set_max_width(&summaryStyle_, LV_PCT(55));
     lv_style_init(&growStyle_);
     lv_style_set_flex_grow(&growStyle_, 1);
-    lv_style_init(&outlineStyle_);
-    lv_style_set_outline_width(&outlineStyle_, 2);
-    lv_style_set_outline_color(&outlineStyle_, lv_palette_lighten(LV_PALETTE_ORANGE, 1));
-    lv_style_set_outline_pad(&outlineStyle_, 1);
-}
-
-// The page's first control, rather than the back button.
-void LvglUi::focusFirst() {
-    if (useGroup_ && firstFocus_) lv_group_focus_obj(firstFocus_);
-}
-
-// A question's or the keyboard's controls, alone in the input's group
-// until endModal(): the page behind can't take the focus.
-void LvglUi::modal(lv_obj_t* const* objs, size_t n, bool editing) {
-    if (!indev_) return;
-    if (!modal_) modal_ = lv_group_create();
-    lv_group_remove_all_objs(modal_);
-    for (size_t i = 0; i < n; i++) {
-        lv_group_add_obj(modal_, objs[i]);
-        outline(objs[i]);
-    }
-    if (n) lv_group_focus_obj(objs[0]);
-    lv_group_set_editing(modal_, editing);
-    lv_indev_set_group(indev_, modal_);
-}
-
-void LvglUi::endModal() {
-    if (!indev_) return;
-    if (modal_) lv_group_remove_all_objs(modal_);
-    lv_indev_set_group(indev_, group_);
 }
 
 void LvglUi::escape() {
-    if (msgbox_) {
-        lv_msgbox_close(msgbox_);
-        msgbox_ = nullptr;
-        confirmed_ = nullptr;
-        endModal();
-        std::function<void()> no = std::move(declined_);
-        declined_ = nullptr;
-        if (no && confirmGen_ == gen_) no();
-        return;
-    }
-    if (typing_ && typingArea_) {
-        lv_obj_send_event(typingArea_, LV_EVENT_CANCEL, nullptr);  // as the keyboard's cancel key
+    if (question_.open()) {
+        question_.answer(false);
+    } else if (keyboard_.isOpen()) {
+        keyboard_.cancel();
         hideKeyboard();
-        return;
-    }
-    if (useGroup_ && lv_group_get_editing(group_)) {
-        lv_obj_t* f = lv_group_get_focused(group_);
-        if (f && lv_obj_check_type(f, &lv_dropdown_class) && lv_dropdown_is_open(f)) lv_dropdown_close(f);
-        lv_group_set_editing(group_, false);
+    } else if (focus_.editing()) {
+        focus_.stopEditing();
         // A slider moved but not asked about yet (ui.confirm): back.
         for (auto& b : bound_) {
             if (b->unsent) restore(*b);
         }
-        return;
+    } else {
+        back();
     }
-    back();
 }
 
 void LvglUi::onChrome(lv_event_t* e) {
@@ -284,30 +154,15 @@ void LvglUi::onChrome(lv_event_t* e) {
     } else if (target == ui->retry_) {
         ui->requestShow();
     } else if (target == ui->signIn_) {
-        // The login action's fields and its button (TesserKIT hides it).
-        NodeAuth* a = ui->authOf(ui->nodeRoot());
-        if (!a || a->login.empty()) return;
-        std::string root = ui->nodeRoot() == ui->root_ ? std::string() : ui->nodeRoot();
-        Route r = Route::to(a->login, root);
-        r.signIn = true;
-        r.title = "Sign in";
-        ui->route_.push_back(std::move(r));
-        ui->requestShow();
+        ui->openSignIn();
     }
 }
 
 void LvglUi::setTitle(const std::string& title) {
     setLabel(title_, title.c_str());
     bool canGoBack = !route_.empty() && (menuShown_ || route_.size() > 1);
-    if (useGroup_) {
-        outline(backButton_);
-        if (canGoBack) {
-            lv_group_add_obj(group_, backButton_);
-        } else {
-            lv_group_remove_obj(backButton_);
-        }
-    }
-    lv_obj_set_hidden(backButton_, !(canGoBack));
+    focus_.header(backButton_, canGoBack);
+    lv_obj_set_hidden(backButton_, !canGoBack);
 }
 
 void LvglUi::message(const char* textToShow, bool retry) {
@@ -325,25 +180,8 @@ void LvglUi::message(const char* textToShow, bool retry) {
         setLabel(t, "Retry");
         lv_obj_add_event_cb(retry_, onChrome, LV_EVENT_CLICKED, this);
         focusable(retry_);
-        focusFirst();
+        focus_.first();
     }
-}
-
-void LvglUi::toast(const std::string& t, bool isError) {
-    if (!toast_) return;
-    setLabel(toastLabel_, t.c_str());
-    lv_obj_set_style_bg_color(toast_, isError ? lv_palette_darken(LV_PALETTE_RED, 2) : lv_palette_darken(LV_PALETTE_GREY, 3), 0);
-    lv_obj_set_hidden(toast_, false);
-    toastUntil_ = lv_tick_get() + 3000;
-}
-
-void LvglUi::toast(const std::string& t, model::Toast kind) {
-    toast(t, kind == model::Toast::Error);
-    lv_color_t c = kind == model::Toast::Ok     ? lv_palette_darken(LV_PALETTE_GREEN, 2)
-                   : kind == model::Toast::Warn ? lv_palette_darken(LV_PALETTE_AMBER, 3)
-                   : kind == model::Toast::Error ? lv_palette_darken(LV_PALETTE_RED, 2)
-                                                 : lv_palette_darken(LV_PALETTE_GREY, 3);
-    lv_obj_set_style_bg_color(toast_, c, 0);
 }
 
 void LvglUi::error(const std::string& what, Status s, JsonVariantConst body) {
@@ -351,9 +189,9 @@ void LvglUi::error(const std::string& what, Status s, JsonVariantConst body) {
     const char* msg = body["message"];
     std::string t = what.empty() ? std::string() : what + ": ";
     t += msg ? msg : tesser::toString(s);
-    NodeAuth* a = authOf(nodeRoot());
+    const lcd::NodeAccess::Node* a = access_.find(nodeRoot());
     if (s == Status::Unauthorized && a && !a->login.empty()) t += " (sign in)";
-    toast(t, true);
+    toast(t);
 }
 
 void LvglUi::connection(bool ok) {
@@ -363,13 +201,7 @@ void LvglUi::connection(bool ok) {
 
 void LvglUi::keyboard(Bound& b, lv_obj_t* textarea, bool numeric) {
     typing_ = &b;
-    typingArea_ = textarea;
-    lv_obj_t* keys = keyboard_;
-    modal(&keys, 1, true);  // the encoder types on the keyboard
-    lv_keyboard_set_textarea(keyboard_, textarea);
-    lv_keyboard_set_mode(keyboard_, numeric ? LV_KEYBOARD_MODE_NUMBER : LV_KEYBOARD_MODE_TEXT_LOWER);
-    lv_obj_set_hidden(keyboard_, false);
-    lv_obj_move_foreground(keyboard_);
+    keyboard_.open(textarea, numeric);
     // Room for the field above the keyboard.
     int32_t h = lv_display_get_vertical_resolution(display_);
     lv_obj_set_style_pad_bottom(content_, h / 2, 0);
@@ -378,45 +210,9 @@ void LvglUi::keyboard(Bound& b, lv_obj_t* textarea, bool numeric) {
 }
 
 void LvglUi::hideKeyboard() {
-    bool was = typing_ != nullptr;
     typing_ = nullptr;
-    typingArea_ = nullptr;
-    if (!keyboard_) return;
-    if (was) {
-        endModal();
-        if (useGroup_) lv_group_set_editing(group_, false);  // the field is done
-    }
-    lv_keyboard_set_textarea(keyboard_, nullptr);
-    lv_obj_set_hidden(keyboard_, true);
+    keyboard_.close();
     if (content_) lv_obj_set_style_pad_bottom(content_, m_.pad, 0);
-}
-
-// A question (ui.confirm) with Cancel and OK; `yes` runs on OK, on the same
-// page only.
-void LvglUi::ask(const std::string& question, std::function<void()> yes, std::function<void()> no) {
-    if (msgbox_) return;  // one at a time
-    confirmed_ = std::move(yes);
-    declined_ = std::move(no);
-    confirmGen_ = gen_;
-    msgbox_ = lv_msgbox_create(nullptr);
-    lv_msgbox_add_text(msgbox_, fit(question).c_str());
-    lv_obj_t* cancel = lv_msgbox_add_footer_button(msgbox_, "Cancel");
-    confirmOk_ = lv_msgbox_add_footer_button(msgbox_, "OK");
-    lv_obj_t* answers[2] = {cancel, confirmOk_};
-    modal(answers, 2, false);
-    auto onAnswer = [](lv_event_t* e) {
-        LvglUi* ui = static_cast<LvglUi*>(lv_event_get_user_data(e));
-        bool ok = lv_event_get_target_obj(e) == ui->confirmOk_;
-        lv_msgbox_close(ui->msgbox_);
-        ui->msgbox_ = nullptr;
-        ui->endModal();
-        std::function<void()> then = std::move(ok ? ui->confirmed_ : ui->declined_);
-        ui->confirmed_ = nullptr;
-        ui->declined_ = nullptr;
-        if (then && ui->confirmGen_ == ui->gen_) then();
-    };
-    lv_obj_add_event_cb(cancel, onAnswer, LV_EVENT_CLICKED, this);
-    lv_obj_add_event_cb(confirmOk_, onAnswer, LV_EVENT_CLICKED, this);
 }
 
 }  // namespace tesserui

@@ -79,12 +79,16 @@ bool anyShown(const std::vector<Item>& items) {
 }
 
 LvglUi::LvglUi(tesser::ApiClient& client, lv_display_t* display)
-    : client_(client), display_(display), alive_(std::make_shared<int>(0)) {
-    group_ = lv_group_create();
+    : client_(client), display_(display), alive_(std::make_shared<int>(0)), question_(focus_), keyboard_(focus_), access_(client) {
     std::weak_ptr<int> alive = alive_;
     client_.onNotification([this, alive](JsonObjectConst envelope) {
         if (alive.expired()) return;
         onNotification(envelope);
+    });
+    access_.onChange([this, alive] {
+        if (alive.expired()) return;
+        updateSignIn();
+        for (auto& b : bound_) conditions(*b);
     });
 }
 
@@ -100,12 +104,8 @@ LvglUi::~LvglUi() {
     if (viewTimer_) lv_timer_delete(viewTimer_);
     endHolds();
     if (screen_) lv_obj_clean(screen_);
-    if (toast_) lv_obj_delete(toast_);
-    if (msgbox_) lv_msgbox_close(msgbox_);
-    if (modal_) lv_group_delete(modal_);
-    lv_group_delete(group_);
     if (styled_) {
-        for (lv_style_t* st : {&rowStyle_, &columnStyle_, &listRowStyle_, &summaryStyle_, &growStyle_, &outlineStyle_}) {
+        for (lv_style_t* st : {&rowStyle_, &columnStyle_, &listRowStyle_, &summaryStyle_, &growStyle_}) {
             lv_style_reset(st);
         }
     }
@@ -123,10 +123,7 @@ void LvglUi::loop() {
     }
     chartsMove(now);
     keepAlive(now);
-    if (toast_ && toastUntil_ && static_cast<int32_t>(now - toastUntil_) >= 0) {
-        lv_obj_set_hidden(toast_, true);
-        toastUntil_ = 0;
-    }
+    toasts_.tick(now);
 }
 
 }  // namespace tesserui

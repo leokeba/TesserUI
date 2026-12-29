@@ -260,7 +260,7 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
         case RowRef::Add:
             if (target == r.field) {
                 if (code == LV_EVENT_FOCUSED) {
-                    if (!useGroup_ || !lv_group_get_editing(group_) || typing_) return;
+                    if (!focus_.editing(target) || typing_) return;
                     code = LV_EVENT_CLICKED;  // an encoder's press: edit mode
                 }
                 if (code == LV_EVENT_CLICKED) {
@@ -275,7 +275,7 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
             if (r.field) {
                 std::string key = lv_textarea_get_text(r.field);
                 if (key.empty()) {
-                    toast("Name the new element first", true);
+                    toast("Name the new element first");
                     return;
                 }
                 hideKeyboard();
@@ -313,7 +313,7 @@ void LvglUi::addElement(Bound& b, const std::string& key) {
         for (JsonVariantConst e : a) {
             const char* k = e[item.key];
             if (k && key == k) {
-                toast(key + " already exists", true);
+                toast(key + " already exists");
                 return;
             }
             arr.add<JsonObject>()[item.key] = e[item.key];
@@ -324,7 +324,7 @@ void LvglUi::addElement(Bound& b, const std::string& key) {
     }
     // Written whole: one cut short would remove the last ones.
     if (values_.overflowed() || out.overflowed()) {
-        toast(item.label + ": out of memory", true);
+        toast(item.label + ": out of memory");
         return;
     }
     std::string json;
@@ -356,7 +356,7 @@ void LvglUi::removeElement() {
     // The list is written whole: not one that isn't read yet, or was cut by
     // a lack of memory, which would remove the others too.
     if (!hasValues_ || a.isNull() || listValue_.overflowed()) {
-        toast(r.title + ": the list isn't read yet", true);
+        toast(r.title + ": the list isn't read yet");
         return;
     }
     JsonDocument out;
@@ -378,7 +378,7 @@ void LvglUi::removeElement() {
         i++;
     }
     if (out.overflowed()) {
-        toast(r.title + ": out of memory", true);
+        toast(r.title + ": out of memory");
         return;
     }
     std::string json;
@@ -412,7 +412,7 @@ void LvglUi::send(const std::string& path, const std::string& json, const std::s
         }
         if (done) done();
     });
-    if (!sent) toast(what + ": not sent", true);
+    if (!sent) toast(what + ": not sent");
 }
 
 }  // namespace tesserui

@@ -26,6 +26,7 @@
 #include <lvgl.h>
 
 #include "tesser/client.h"
+#include "tesserui/lvgl_parts.h"
 #include "tesserui/model.h"
 
 namespace tesserui {
@@ -45,18 +46,11 @@ public:
 
     // Each page's focusable controls, for an encoder or a keypad: attach it
     // with lv_indev_set_group(), or let input() do it.
-    lv_group_t* group() {
-        useGroup_ = true;
-        return group_;
-    }
+    lv_group_t* group() { return focus_.group(); }
     // Buttons or an encoder instead of touch (an LV_INDEV_TYPE_ENCODER or
     // KEYPAD): the UI moves it between its groups (the page, a question,
     // the keyboard). Call it before begin().
-    void input(lv_indev_t* indev) {
-        indev_ = indev;
-        useGroup_ = true;
-        if (indev) lv_indev_set_group(indev, group_);
-    }
+    void input(lv_indev_t* indev) { focus_.input(indev); }
     // What a back button does: leaves editing, closes a question or the
     // keyboard, else goes back a page.
     void escape();
@@ -118,15 +112,6 @@ private:
         lv_obj_t* result = nullptr;
         bool busy = false;
     };
-    // What a node says of this client (section 7.4): found in its schema.
-    struct NodeAuth {
-        std::string root;
-        bool asked = false;
-        std::string login;   // the login action's path
-        std::string whoami;  // the whoami action's path
-        model::Access level = model::Access::None;  // unknown: nothing disabled
-        std::string device;  // a remote node's id, for the token
-    };
     // Values outside the page that conditions and bounds follow: one subscription at
     // their common ancestor (section 7.3).
     struct Watch {
@@ -138,17 +123,6 @@ private:
         std::string path;
         model::Toast toast = model::Toast::None;
         std::string label;
-    };
-    // A log widget's lines (ui.widget "log"): its own up to `lines`, and at
-    // most kLogBytes in all, on a board with little heap to spare.
-    struct Log {
-        std::string path;
-        uint32_t lines = 100;
-        std::vector<std::string> line;
-        std::vector<size_t> length;  // each line's bytes, for the total
-        size_t bytes = 0;
-        model::Toast toast = model::Toast::None;  // also toasted while logged
-        lv_obj_t* box = nullptr;
     };
     // A control whose range is another value's (ui.bounds), and the one its
     // schema gives, which that value scales.
@@ -236,9 +210,6 @@ private:
     void params(lv_obj_t* parent, const model::Item& action);
     void list(lv_obj_t* parent, const model::Item& item);
     void log(lv_obj_t* parent, const model::Item& item);
-    void logAppend(Log& l, const std::string& text);
-    void logClear(Log& l);
-    void logRender(Log& l);
     void rows(Bound& b, JsonVariantConst value);
     void removeFooter();
     void webOnly(lv_obj_t* parent, const std::string& text);
@@ -251,15 +222,10 @@ private:
     Bound& bind(const model::Item& item, lv_obj_t* row);
     lv_obj_t* row(lv_obj_t* parent, bool column);
     lv_obj_t* label(lv_obj_t* parent, const std::string& text, bool grow);
-    void focusable(lv_obj_t* obj);
-    std::string fit(std::string_view text) const;
-    static std::string lookalike(uint32_t codepoint, std::string_view original);
+    void focusable(lv_obj_t* obj) { focus_.add(obj); }
+    std::string fit(std::string_view text) const { return lcd::fit(text, font_); }
     void setLabel(lv_obj_t* label, const char* text);
     void setLabel(lv_obj_t* label, const std::string& text) { setLabel(label, text.c_str()); }
-    void outline(lv_obj_t* obj);
-    void focusFirst();
-    void modal(lv_obj_t* const* objs, size_t n, bool editing);
-    void endModal();
     static void onSliderKey(lv_event_t* e);
     // `build` fills its body, the first time it is opened.
     lv_obj_t* collapsible(lv_obj_t* parent, const std::string& title, std::function<void(lv_obj_t*)> build);
@@ -301,13 +267,14 @@ private:
     void addElement(Bound& list, const std::string& key);
     void removeElement();
     JsonVariantConst elementOf(JsonVariantConst list) const;
-    void ask(const std::string& question, std::function<void()> yes, std::function<void()> no = nullptr);
+    // On OK, `yes`; otherwise `no`; neither when the page is left.
+    void ask(const std::string& question, std::function<void()> yes, std::function<void()> no = nullptr) {
+        question_.ask(question, font_, std::move(yes), std::move(no));
+    }
     void ensureEvents();
     void ensureAuth();
-    void discoverAuth(const std::string& root, int depth);
+    void openSignIn();
     void updateSignIn();
-    NodeAuth* authOf(const std::string& root);
-    void askLevel(const std::string& root);
     void signedIn(const model::Item& action, JsonVariantConst reply);
     bool allowed(const model::Item& item) const;
     void watchOutside();
@@ -326,8 +293,7 @@ private:
     static std::string controlJson(const Bound& b);
     void moved(Bound& b, lv_event_code_t code);
     void typed(Bound& b, lv_event_code_t code, bool numeric);
-    void toast(const std::string& text, bool error);
-    void toast(const std::string& text, model::Toast kind);
+    void toast(const std::string& text, model::Toast kind = model::Toast::Error) { toasts_.show(text, kind); }
     void error(const std::string& what, Status s, JsonVariantConst body);
     void connection(bool ok);
 
@@ -345,12 +311,6 @@ private:
     tesser::ApiClient& client_;
     lv_display_t* display_;
     const lv_font_t* font_ = nullptr;
-    lv_group_t* group_ = nullptr;
-    bool useGroup_ = false;
-    lv_indev_t* indev_ = nullptr;
-    lv_group_t* modal_ = nullptr;      // a question's or the keyboard's buttons, while shown
-    lv_obj_t* firstFocus_ = nullptr;   // focused when the page is drawn
-    lv_obj_t* typingArea_ = nullptr;   // the field the keyboard types into
     // Sizes, smaller on small screens (a 135-pixel side).
     struct Metrics {
         bool compact = false;
@@ -359,6 +319,14 @@ private:
     } m_;
     std::shared_ptr<int> alive_;
 
+    // Parts with their own state (lvgl_parts.h). The focus outlives those
+    // that use it.
+    lcd::Focus focus_;
+    lcd::Toasts toasts_;
+    lcd::Question question_;
+    lcd::Keyboard keyboard_;
+    lcd::NodeAccess access_;  // to each node
+
     // Chrome
     lv_obj_t* screen_ = nullptr;
     lv_obj_t* header_ = nullptr;
@@ -366,14 +334,7 @@ private:
     lv_obj_t* title_ = nullptr;
     lv_obj_t* dot_ = nullptr;
     lv_obj_t* content_ = nullptr;
-    lv_obj_t* keyboard_ = nullptr;
     lv_obj_t* retry_ = nullptr;
-    lv_obj_t* toast_ = nullptr;
-    lv_obj_t* toastLabel_ = nullptr;
-    uint32_t toastUntil_ = 0;
-    lv_obj_t* msgbox_ = nullptr;  // a confirmation (ui.confirm)
-    lv_obj_t* confirmOk_ = nullptr;
-    uint32_t confirmGen_ = 0;
     bool showPending_ = false;
     Bound* typing_ = nullptr;  // the field the keyboard edits
     lv_timer_t* retryTimer_ = nullptr;
@@ -415,9 +376,6 @@ private:
     JsonDocument listValue_;               // an element page's list
     JsonDocument elementSchema_;           // and its element's schema
     bool listEditable_ = false;
-    std::function<void()> confirmed_;      // the question's yes
-    std::function<void()> declined_;       // and its no, if it matters
-    std::vector<NodeAuth> auth_;
     SignInHandler onSignIn_;
     lv_obj_t* signIn_ = nullptr;      // the header's sign-in button
     Watch watch_;                     // conditions' values outside the page
@@ -426,15 +384,15 @@ private:
     // Events (section 7.8): one subscription per node, for toasts.
     std::string eventsPath_;
     std::vector<EventInfo> eventInfo_;
-    std::vector<std::unique_ptr<Log>> logs_;  // the page's log widgets
+    std::vector<std::unique_ptr<lcd::LogBox>> logs_;  // the page's log widgets
     bool online_ = true;
 
-    // Styles shared by every row, label and outline rather than set on each
+    // Styles shared by every row and label rather than set on each
     // object: LVGL allocates an object's local styles one by one, and a
     // 62-row list took half the free heap of an ESP32 without PSRAM.
     void initStyles();
     bool styled_ = false;
-    lv_style_t rowStyle_, columnStyle_, listRowStyle_, summaryStyle_, growStyle_, outlineStyle_;
+    lv_style_t rowStyle_, columnStyle_, listRowStyle_, summaryStyle_, growStyle_;
 };
 
 }  // namespace tesserui

@@ -210,11 +210,7 @@ void LvglUi::clearPage() {
     unsubscribe();
     gen_++;
     hideKeyboard();
-    if (msgbox_) {
-        lv_msgbox_close(msgbox_);
-        msgbox_ = nullptr;
-        endModal();
-    }
+    question_.drop();
     if (menuTimer_) lv_timer_delete(menuTimer_);
     menuTimer_ = nullptr;
     if (viewTimer_) lv_timer_delete(viewTimer_);
@@ -258,8 +254,7 @@ void LvglUi::endHolds() {
 void LvglUi::clearContent() {
     endHolds();
     if (content_) lv_obj_clean(content_);
-    lv_group_remove_all_objs(group_);
-    firstFocus_ = nullptr;
+    focus_.clear();
     retry_ = nullptr;
     bound_.clear();
     follows_.clear();
@@ -320,7 +315,7 @@ void LvglUi::drawMenu(const std::vector<model::MenuEntry>& menu, const std::stri
     };
     draw(menu, false);
     if (menu.empty()) message("Nothing to show here.", false);
-    focusFirst();
+    focus_.first();
 }
 
 void LvglUi::showMenu() {
@@ -483,7 +478,7 @@ void LvglUi::showPage() {
             setTitle(r.title);
             lv_obj_t* body = this->card(page_.cards[0]);
             items(body, page_.cards[0].items);
-            focusFirst();
+            focus_.first();
             loading_ = false;
             return;
         }
@@ -547,7 +542,7 @@ void LvglUi::drawPage() {
     }
     if (!route_.back().list.empty() && listEditable_) removeFooter();
     if (page_.cards.empty() && page_.actions.empty()) message("Nothing to show here.", false);
-    focusFirst();
+    focus_.first();
     subscribe();
     filled(0);
     watchOutside();
@@ -658,9 +653,9 @@ void LvglUi::eventNotified(const std::string& path, JsonVariantConst body) {
     // shown both ways.
     bool toastToo = true;
     for (auto& l : logs_) {
-        if (l->path != path) continue;
-        logAppend(*l, payload);
-        toastToo = l->toast != model::Toast::None;
+        if (l->path() != path) continue;
+        l->append(payload);
+        toastToo = l->toasts();
     }
     if (!toastToo) return;
     auto show = [this, payload](const EventInfo& info) {

@@ -307,7 +307,7 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
     if (code == LV_EVENT_FOCUSED) {
         // An encoder's press puts a field in edit mode (and focuses it
         // again) rather than clicking it: the keyboard then.
-        if (!useGroup_ || !lv_group_get_editing(group_) || lv_group_get_focused(group_) != target || typing_) return;
+        if (!focus_.editing(target) || typing_) return;
         code = LV_EVENT_CLICKED;
     }
     if (b.eye && target == b.eye) {
@@ -356,7 +356,7 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
         if (item.value == "\"$now\"") {
             arg = clockMs();
             if (arg.empty()) {
-                toast("This screen's clock isn't set", true);
+                toast("This screen's clock isn't set");
                 return;
             }
         } else if (!item.value.empty()) {
@@ -364,7 +364,7 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
         } else if (b.forAction) {
             arg = controlJson(b);
             if (arg.empty()) {
-                toast(item.label + ": enter a value first", true);
+                toast(item.label + ": enter a value first");
                 return;
             }
         }

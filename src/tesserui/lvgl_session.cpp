@@ -1,140 +1,10 @@
-// What a page depends on besides its values: access levels and signing in
-// (section 7.4), choices, values outside the page, a node's online state,
-// keep-alives.
+// What a page depends on besides its values: values outside the page, a
+// node's online state, keep-alives.
 #include "tesserui/lvgl_internal.h"
 
 #if __has_include(<lvgl.h>)
 
 namespace tesserui {
-
-LvglUi::NodeAuth* LvglUi::authOf(const std::string& root) {
-    for (NodeAuth& a : auth_) {
-        if (a.root == root) return &a;
-    }
-    return nullptr;
-}
-
-bool LvglUi::allowed(const Item& item) const {
-    std::string root = view_ ? rootOf(item.path) : nodeRoot();
-    if (root.empty()) root = root_;
-    for (const NodeAuth& a : auth_) {
-        if (a.root != root) continue;
-        // Unknown level: nothing disabled; the node's refusals still apply.
-        if (a.level == model::Access::None || item.access == model::Access::None) return true;
-        return item.access <= a.level;
-    }
-    return true;
-}
-
-// The node's login and whoami actions, from its schema (the root's,
-// a level deeper than the menu's), then its level for this client.
-void LvglUi::ensureAuth() {
-    std::string root = nodeRoot();
-    NodeAuth* a = authOf(root);
-    if (!a) {
-        auth_.push_back(NodeAuth());
-        a = &auth_.back();
-        a->root = root;
-    }
-    updateSignIn();
-    if (a->asked) return;
-    a->asked = true;
-    discoverAuth(root, 3);
-}
-
-void LvglUi::discoverAuth(const std::string& root, int depth) {
-    tesser::Query q;
-    q.view = tesser::View::Schema;
-    q.depth = depth;
-    std::weak_ptr<int> alive = alive_;
-    client_.get(root, [this, alive, root, depth](Status s, JsonVariantConst body) {
-        if (alive.expired()) return;
-        const char* reason = body["reason"];
-        if ((s == Status::TooLarge || (s == Status::Busy && reason && strcmp(reason, "low_memory") == 0)) && depth > 1) {
-            discoverAuth(root, depth - 1);
-            return;
-        }
-        NodeAuth* a = authOf(root);
-        if (!a) return;
-        if (s != Status::Ok) {
-            a->asked = false;  // tried again on the next screen
-            return;
-        }
-        std::function<void(JsonObjectConst, const std::string&)> walk = [&](JsonObjectConst o, const std::string& at) {
-            for (JsonPairConst kv : o["children"].as<JsonObjectConst>()) {
-                JsonObjectConst c = kv.value();
-                std::string p = model::joinPath(at, kv.key().c_str());
-                const char* type = c["type"];
-                const char* auth = c["ui"]["auth"];
-                if (type && strcmp(type, "object") == 0) {
-                    walk(c, p);
-                } else if (type && strcmp(type, "action") == 0 && auth) {
-                    if (strcmp(auth, "login") == 0) a->login = p;
-                    if (strcmp(auth, "whoami") == 0) a->whoami = p;
-                }
-            }
-        };
-        walk(body.as<JsonObjectConst>(), root);
-        updateSignIn();
-        askLevel(root);
-    }, q);
-}
-
-void LvglUi::askLevel(const std::string& root) {
-    NodeAuth* a = authOf(root);
-    if (!a || a->whoami.empty()) return;
-    std::weak_ptr<int> alive = alive_;
-    client_.set(a->whoami, "null", [this, alive, root](Status s, JsonVariantConst body) {
-        if (alive.expired() || s != Status::Ok) return;
-        NodeAuth* n = authOf(root);
-        if (!n) return;
-        // A level, or {"access": level}.
-        const char* level = body.is<const char*>() ? body.as<const char*>() : body["access"].as<const char*>();
-        n->level = level ? model::parseAccess(level) : model::Access::None;
-        updateSignIn();
-        for (auto& b : bound_) conditions(*b);
-    });
-}
-
-// The header's button: "Sign in", or the level once known above public.
-void LvglUi::updateSignIn() {
-    if (!signIn_) return;
-    NodeAuth* a = authOf(nodeRoot());
-    bool show = a && !a->login.empty();
-    lv_obj_set_hidden(signIn_, !show);
-    if (useGroup_) {
-        if (show) {
-            lv_group_add_obj(group_, signIn_);
-            outline(signIn_);
-        } else {
-            lv_group_remove_obj(signIn_);
-        }
-    }
-    if (!show) return;
-    bool in = a->level == model::Access::User || a->level == model::Access::Admin;
-    setLabel(lv_obj_get_child(signIn_, 0), in ? model::toString(a->level) : "Sign in");
-}
-
-// A login action's reply: the token, as a string or {"token", "access"}.
-void LvglUi::signedIn(const Item& action, JsonVariantConst reply) {
-    std::string root = nodeRoot();
-    NodeAuth* a = authOf(root);
-    const char* token = reply.is<const char*>() ? reply.as<const char*>() : reply["token"].as<const char*>();
-    if (!token || !*token) {
-        toast(action.label + ": no token in the reply", true);
-        return;
-    }
-    if (onSignIn_) onSignIn_(root, a ? a->device : std::string(), token);
-    const char* level = reply["access"];
-    if (a && level) a->level = model::parseAccess(level);
-    toast("Signed in", model::Toast::Ok);
-    // What the node shows depends on the level: read it again, from where
-    // the user was.
-    if (a) askLevel(root);
-    if (!route_.empty() && route_.back().signIn) route_.pop_back();
-    if (root == root_) refreshMenu();
-    requestShow();
-}
 
 // The values `item` follows that the page's subscription doesn't bring.
 std::vector<std::string> LvglUi::outside(const Item& item) const {
@@ -240,7 +110,7 @@ void LvglUi::readStub() {
         if (alive.expired() || gen != gen_ || s != Status::Ok) return;
         JsonObjectConst stub = body["children"][name];
         if (stub.isNull()) return;
-        if (NodeAuth* a = authOf(root)) {
+        if (lcd::NodeAccess::Node* a = access_.find(root)) {
             if (const char* id = stub["id"]) a->device = id;
         }
         bool online = !(stub["online"].is<bool>() && !stub["online"].as<bool>());

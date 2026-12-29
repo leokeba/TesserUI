@@ -6,6 +6,7 @@ set(TESSERUI_CORE_SRCS
 # The LVGL renderer: compiled to nothing without <lvgl.h>.
 set(TESSERUI_LVGL_SRCS
     src/tesserui/lvgl_ui.cpp
+    src/tesserui/lvgl_parts.cpp
     src/tesserui/lvgl_chrome.cpp
     src/tesserui/lvgl_navigation.cpp
     src/tesserui/lvgl_data.cpp
@@ -15,6 +16,7 @@ set(TESSERUI_LVGL_SRCS
     src/tesserui/lvgl_fields.cpp
     src/tesserui/lvgl_writes.cpp
     src/tesserui/lvgl_lists.cpp
+    src/tesserui/lvgl_access.cpp
     src/tesserui/lvgl_session.cpp)
 
 if(ESP_PLATFORM)

@@ -265,14 +265,7 @@ void LvglUi::log(lv_obj_t* parent, const Item& item) {
     lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_bg_color(box, lv_palette_darken(LV_PALETTE_GREY, 4), 0);
 
-    auto entry = std::make_unique<Log>();
-    entry->path = item.path;
-    entry->lines = item.lines ? item.lines : 100;
-    entry->toast = item.toast;
-    entry->box = box;
-    Log* log = entry.get();
-    logs_.push_back(std::move(entry));
-
+    logs_.push_back(std::make_unique<lcd::LogBox>(item, box, font_));
     lv_obj_t* clear = row(parent, false);
     lv_obj_set_style_pad_all(clear, 0, 0);
     lv_obj_set_flex_align(clear, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -283,66 +276,8 @@ void LvglUi::log(lv_obj_t* parent, const Item& item) {
     lv_obj_t* bl = lv_label_create(b);
     lv_label_set_text(bl, "Clear");
     lv_obj_center(bl);
-    lv_obj_add_event_cb(
-        b,
-        [](lv_event_t* e) {
-            Log* target = static_cast<Log*>(lv_event_get_user_data(e));
-            target->line.clear();
-            target->length.clear();
-            target->bytes = 0;
-            lv_obj_clean(target->box);
-        },
-        LV_EVENT_CLICKED, log);
-}
-
-// One more line in a log, oldest dropped: its own count, and a byte budget
-// (a board without PSRAM holds the strings of a page too).
-void LvglUi::logAppend(Log& l, const std::string& line) {
-    constexpr size_t kLogBytes = 4096;
-    l.line.push_back(line);
-    l.length.push_back(line.size());
-    l.bytes += line.size();
-    while (l.line.size() > l.lines || (l.bytes > kLogBytes && l.line.size() > 1)) {
-        l.bytes -= l.length.front();
-        l.line.erase(l.line.begin());
-        l.length.erase(l.length.begin());
-    }
-    logRender(l);
-}
-
-void LvglUi::logClear(Log& l) {
-    l.line.clear();
-    l.length.clear();
-    l.bytes = 0;
-    lv_obj_clean(l.box);
-}
-
-// A label per line: a wrapped label with LVGL's recolour breaks its lines
-// wrong (the colour commands count as text when measuring), and a line's
-// own label gives its colour exactly. The box scrolls, so only the last
-// few are drawn; the rest are kept as strings for when the box grows.
-void LvglUi::logRender(Log& l) {
-    bool atEnd = lv_obj_get_scroll_bottom(l.box) <= 2;
-    lv_obj_clean(l.box);
-    constexpr size_t kDrawn = 12;
-    size_t from = l.line.size() > kDrawn ? l.line.size() - kDrawn : 0;
-    for (size_t i = from; i < l.line.size(); i++) {
-        const std::string& line = l.line[i];
-        lv_obj_t* row_ = lv_label_create(l.box);
-        lv_obj_set_width(row_, LV_PCT(100));
-        lv_label_set_long_mode(row_, LV_LABEL_LONG_MODE_WRAP);
-#if LV_FONT_MONTSERRAT_12
-        lv_obj_set_style_text_font(row_, &lv_font_montserrat_12, 0);
-#endif
-        // ESP-IDF's levels (section 4): an error red, a warning amber.
-        if (line.size() > 1 && line[0] == 'E' && line[1] == ' ') {
-            lv_obj_set_style_text_color(row_, lv_palette_main(LV_PALETTE_RED), 0);
-        } else if (line.size() > 1 && line[0] == 'W' && line[1] == ' ') {
-            lv_obj_set_style_text_color(row_, lv_palette_main(LV_PALETTE_AMBER), 0);
-        }
-        setLabel(row_, fit(line).c_str());
-    }
-    if (atEnd) lv_obj_scroll_to_y(l.box, LV_COORD_MAX, LV_ANIM_OFF);
+    lv_obj_add_event_cb(b, [](lv_event_t* e) { static_cast<lcd::LogBox*>(lv_event_get_user_data(e))->clear(); }, LV_EVENT_CLICKED,
+                        logs_.back().get());
 }
 
 // A link's summary (ui.summary): its value as its readout would show it,
