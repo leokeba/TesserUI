@@ -58,6 +58,9 @@
   };
   const file = async (p?: string, body: File | null = null, progress = (_: number) => {}) => ok(await transfer(session, abs(p), body, progress));
   const handle = {
+    get node() {
+      return [...session.cacheNode(), session.nodeRoot(leaf.path)].join(' ');
+    },
     get path() {
       return leaf.path;
     },

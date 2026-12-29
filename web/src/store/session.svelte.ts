@@ -462,7 +462,8 @@ export class Session extends Schemas {
     return JSON.stringify([this.rootHash, info?.id]);
   }
 
-  protected cacheNode(): unknown[] {
+  // Which node this is: where it is reached, and its id.
+  cacheNode(): unknown[] {
     return [this.lineKey || this.apiUrl(), JSON.parse(this.identity || '[]')[1]];
   }
 
