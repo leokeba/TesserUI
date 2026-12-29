@@ -247,8 +247,8 @@ void LvglUi::saveFresh() {
         const char* mine = at.keyField.empty() ? nullptr : values_[at.keyField].as<const char*>();
         bool known = false;
         for (JsonVariantConst e : elements) {
-            const char* key = mine ? e[at.keyField].as<const char*>() : nullptr;
-            if (key && strcmp(key, mine) == 0) {
+            const char* theirs = mine ? e[at.keyField].as<const char*>() : nullptr;
+            if (theirs && strcmp(theirs, mine) == 0) {
                 all.add(values_);
                 known = true;
                 continue;
