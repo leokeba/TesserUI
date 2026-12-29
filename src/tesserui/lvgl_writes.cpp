@@ -295,16 +295,8 @@ void LvglUi::params(lv_obj_t* parent, const Item& act) {
     for (size_t i = first; i < bound_.size(); i++) {
         Bound& f = *bound_[i];
         if (!f.item || !f.control) continue;
-        double start = clampTo(*f.item, f.item->hasMin ? f.item->min : 0);
-        if (f.widget == Widget::Number) {
-            Item plain = *f.item;
-            plain.unit.clear();
-            lv_textarea_set_text(f.control, model::formatNumber(start, plain).c_str());
-            numberUnit(f, start);
-        } else if (f.widget == Widget::Slider || f.widget == Widget::Knob) {
-            setPosition(f.control, static_cast<int32_t>(lround(start * f.scale)));
-            if (f.value) setLabel(f.value, model::formatShown(start, *f.item).c_str());
-        }
+        const Widgets::Type& type = Widgets::of(f.widget);
+        if (type.put) type.put(*this, f, clampTo(*f.item, f.item->hasMin ? f.item->min : 0));
     }
     Bound& b = bind(act, nullptr);
     b.section = true;

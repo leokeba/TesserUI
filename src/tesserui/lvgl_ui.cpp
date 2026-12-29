@@ -65,6 +65,12 @@ std::vector<std::string_view> segmentsOf(std::string_view path) {
     return out;
 }
 
+int32_t textWidth(const std::string& t, const lv_font_t* font) {
+    lv_point_t size = {0, 0};
+    lv_txt_get_size(&size, t.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
 bool anyShown(const std::vector<Item>& items) {
     for (const Item& i : items) {
         if (!i.hidden) return true;

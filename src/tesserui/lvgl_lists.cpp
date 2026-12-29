@@ -206,6 +206,15 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     focusable(plus);
 }
 
+struct LvglUi::Widgets::List {
+    static bool show(LvglUi& ui, Bound& b, JsonVariantConst v) {
+        ui.rows(b, v);
+        return true;
+    }
+};
+
+const LvglUi::Widgets::Type LvglUi::Widgets::list = {nullptr, List::show, nullptr, nullptr, nullptr, ableInside};
+
 void LvglUi::onRow(lv_event_t* e) {
     RowRef* r = static_cast<RowRef*>(lv_event_get_user_data(e));
     r->ui->rowEvent(*r, e);

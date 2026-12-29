@@ -386,26 +386,13 @@ void LvglUi::conditions(Bound& b) {
         b.hold = nullptr;
         if (!offline_) call(b, "false");
     }
-    auto set = [on](lv_obj_t* o) {
-        if (on) {
-            lv_obj_remove_state(o, LV_STATE_DISABLED);
-        } else {
-            lv_obj_add_state(o, LV_STATE_DISABLED);
-        }
-    };
+    if (b.widget == Widget::Link || b.section) return;
+    if (auto enable = Widgets::of(b.widget).enable) {  // its controls are inside
+        if (b.control) enable(b, on);
+        return;
+    }
     for (lv_obj_t* o : {b.control, b.button, b.minus, b.plus, b.zero}) {
-        if (!o || b.widget == Widget::Link || b.section) continue;
-        if (b.widget == Widget::Flags || b.widget == Widget::Color || b.widget == Widget::List || b.widget == Widget::Table) {
-            // Their controls are inside.
-            uint32_t n = lv_obj_get_child_count(o);
-            for (uint32_t i = 0; i < n; i++) {
-                lv_obj_t* c = lv_obj_get_child(o, static_cast<int32_t>(i));
-                set(c);
-                if (b.widget == Widget::Color) set(lv_obj_get_child(c, 1));
-            }
-            continue;
-        }
-        set(o);
+        if (o) Widgets::able(o, on);
     }
 }
 

@@ -160,6 +160,7 @@ private:
     struct RowRef;
     using SchemaHandler = std::function<void(tesser::Status, JsonVariantConst)>;
     struct Bound;
+    struct Widgets;
     struct Fold {
         LvglUi* ui = nullptr;
         lv_obj_t* body = nullptr;
@@ -245,10 +246,10 @@ private:
     void showSummary(Bound& b);
     void eye(Bound& b, lv_obj_t* parent);
     void clearSecret(Bound& b);
-    lv_obj_t* control(Bound& b, lv_obj_t* parent, model::Widget w);
+    void control(Bound& b, lv_obj_t* parent, model::Widget w);
+    static model::Widget inputOf(const Bound& b);
     Bound& bind(const model::Item& item, lv_obj_t* row);
     lv_obj_t* row(lv_obj_t* parent, bool column);
-    int32_t controlWidth(model::Widget w, const model::Item& item) const;
     lv_obj_t* label(lv_obj_t* parent, const std::string& text, bool grow);
     void focusable(lv_obj_t* obj);
     std::string fit(std::string_view text) const;
@@ -322,7 +323,9 @@ private:
     void call(Bound& b, const std::string& arg);
     void confirmThen(Bound& b, const std::string& arg);
     void textDone(Bound& b, bool ok);
-    std::string controlJson(Bound& b);
+    static std::string controlJson(const Bound& b);
+    void moved(Bound& b, lv_event_code_t code);
+    void typed(Bound& b, lv_event_code_t code, bool numeric);
     void toast(const std::string& text, bool error);
     void toast(const std::string& text, model::Toast kind);
     void error(const std::string& what, Status s, JsonVariantConst body);

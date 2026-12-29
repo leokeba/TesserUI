@@ -36,6 +36,10 @@ int32_t positionOf(lv_obj_t* o);
 
 void setPosition(lv_obj_t* o, int32_t v);
 
+// How wide `t` is in `font`, to decide whether a label and its control fit
+// on one line before LVGL lays them out.
+int32_t textWidth(const std::string& t, const lv_font_t* font);
+
 double stepFor(const Item& i);
 
 double clampTo(const Item& i, double v);
@@ -67,6 +71,7 @@ struct LvglUi::Bound {
     bool forAction = false;  // the control is an action's argument, not a value
     lv_obj_t* row = nullptr;
     lv_obj_t* control = nullptr;
+    lv_obj_t* beside = nullptr;  // the label's line, for what goes there
     lv_obj_t* value = nullptr;   // the value's text beside a slider or a bar, or a readout
     lv_obj_t* button = nullptr;  // an action's button
     lv_obj_t* result = nullptr;  // an action's reply
@@ -106,6 +111,61 @@ struct LvglUi::Bound {
     uint32_t lastKeep = 0;
     lv_obj_t* zero = nullptr;  // a kept-alive number's way back to 0
     lv_obj_t* eye = nullptr;   // a secret field's: shows what is typed, hides it again
+};
+
+// How each widget is drawn, shown, read and used. A widget is a type of the
+// table, its functions together: numbers' in lvgl_numbers.cpp, the others' in
+// lvgl_fields.cpp, a list's rows in lvgl_lists.cpp.
+struct LvglUi::Widgets {
+    enum Traits : uint8_t {
+        kOwnLine = 1,    // the control goes under its label
+        kValueText = 2,  // the value's text stands beside the label
+        kNoFocus = 4,    // nothing to focus, or its controls are inside
+    };
+    struct Type {
+        // The control, in `parent`. Null: nothing but the value's text.
+        lv_obj_t* (*draw)(LvglUi& ui, Bound& b, lv_obj_t* parent);
+        // The device's value on screen; false: not now, a finger holds it.
+        bool (*show)(LvglUi& ui, Bound& b, JsonVariantConst v);
+        // What the control holds, as JSON; empty: nothing to send.
+        std::string (*read)(const Bound& b) = nullptr;
+        // Null: a changed value is written.
+        void (*event)(LvglUi& ui, Bound& b, lv_event_code_t code, lv_obj_t* target) = nullptr;
+        // Puts a number in the control, without writing it.
+        void (*put)(LvglUi& ui, Bound& b, double v) = nullptr;
+        // Null: the control itself is enabled or disabled.
+        void (*enable)(Bound& b, bool on) = nullptr;
+        // About how wide it is beside its label. Null: no matter.
+        int32_t (*width)(const LvglUi& ui, const Item& item) = nullptr;
+        int traits = 0;
+    };
+    static const Type& of(Widget w);
+
+    static const Type toggle, checkbox, led, readout, segmented, select, text, password, textarea, flags, color;
+    static const Type slider, knob, number, bar, gauge, chart;
+    static const Type list;
+
+    static void on(Bound& b, lv_obj_t* o, std::initializer_list<lv_event_code_t> codes);
+    static void onDrag(Bound& b, lv_obj_t* o);
+    static void able(lv_obj_t* o, bool on);
+    static void ableInside(Bound& b, bool on);
+
+    struct Toggle;
+    struct Checkbox;
+    struct Led;
+    struct Readout;
+    struct Segmented;
+    struct Select;
+    struct Text;
+    struct Flags;
+    struct Color;
+    struct Slider;
+    struct Knob;
+    struct Number;
+    struct Bar;
+    struct Gauge;
+    struct Chart;
+    struct List;
 };
 
 }  // namespace tesserui

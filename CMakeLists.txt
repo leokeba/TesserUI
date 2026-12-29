@@ -11,6 +11,8 @@ set(TESSERUI_LVGL_SRCS
     src/tesserui/lvgl_data.cpp
     src/tesserui/lvgl_layout.cpp
     src/tesserui/lvgl_widgets.cpp
+    src/tesserui/lvgl_numbers.cpp
+    src/tesserui/lvgl_fields.cpp
     src/tesserui/lvgl_writes.cpp
     src/tesserui/lvgl_lists.cpp
     src/tesserui/lvgl_session.cpp)

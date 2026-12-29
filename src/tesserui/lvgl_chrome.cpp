@@ -276,28 +276,6 @@ void LvglUi::escape() {
     back();
 }
 
-// Encoder clicks move a slider by a twentieth of its range (or its step,
-// when larger): one unit, its precision's, would take hundreds of clicks.
-void LvglUi::onSliderKey(lv_event_t* e) {
-    uint32_t key = lv_event_get_key(e);
-    int dir = key == LV_KEY_RIGHT || key == LV_KEY_UP ? 1 : key == LV_KEY_LEFT || key == LV_KEY_DOWN ? -1 : 0;
-    if (!dir) return;
-    lv_obj_t* sl = lv_event_get_target_obj(e);
-    Bound* b = static_cast<Bound*>(lv_event_get_user_data(e));
-    int32_t lo = isArc(sl) ? lv_arc_get_min_value(sl) : lv_slider_get_min_value(sl);
-    int32_t hi = isArc(sl) ? lv_arc_get_max_value(sl) : lv_slider_get_max_value(sl);
-    int32_t step = (hi - lo) / 20;
-    if ((b->widget == Widget::Slider || b->widget == Widget::Knob) && b->item) {
-        int32_t own = static_cast<int32_t>(lround(stepFor(*b->item) * b->scale));
-        if (own > step) step = own;
-    }
-    if (step < 1) step = 1;
-    int32_t v = positionOf(sl) + dir * step;
-    setPosition(sl, v < lo ? lo : v > hi ? hi : v);
-    lv_event_stop_processing(e);
-    lv_obj_send_event(sl, LV_EVENT_VALUE_CHANGED, nullptr);
-}
-
 void LvglUi::onChrome(lv_event_t* e) {
     LvglUi* ui = static_cast<LvglUi*>(lv_event_get_user_data(e));
     lv_obj_t* target = lv_event_get_target_obj(e);
