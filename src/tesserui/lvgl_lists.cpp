@@ -45,6 +45,7 @@ void LvglUi::list(lv_obj_t* parent, const Item& item) {
     lv_obj_t* box = row(parent, true);
     if (!item.label.empty()) {
         lv_obj_t* h = label(box, item.label, false);
+        helps(h, &item);
         lv_obj_set_style_text_opa(h, LV_OPA_80, 0);
     }
     Bound& b = bind(item, box);
@@ -77,6 +78,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     bool array = item.schemaType == NodeType::Array;
     const Item* nameCol = nullptr;
     const Item* switchCol = nullptr;
+    const Item* markCol = nullptr;  // a boolean with an icon marks the line while true
     // Up to three short values after the name, as on the web: the element's
     // own (not nested), neither booleans nor secrets.
     std::vector<const Item*> sumCols;
@@ -84,6 +86,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
         for (const Item& c : item.columns) {
             if (!switchCol && c.type == NodeType::Boolean && c.editable && item.editable) switchCol = &c;
             if (!item.key.empty() && c.path == item.key) nameCol = &c;
+            if (!markCol && c.type == NodeType::Boolean && !c.icon.empty() && c.path.find('/') == std::string::npos) markCol = &c;
         }
         for (const Item& c : item.columns) {
             if (!nameCol && &c != switchCol && c.type != NodeType::Boolean && !c.secret) nameCol = &c;
@@ -137,6 +140,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
         lv_obj_t* r = row(b.control, false);
         lv_obj_add_style(r, &listRowStyle_, 0);
         lv_obj_set_clickable(r, true);
+        if (markCol && at(e, markCol->path).as<bool>()) icon(r, markCol->icon.view());
         label(r, name, true);
         if (!summary.empty()) {
             lv_obj_t* sl = label(r, summary, false);
@@ -177,15 +181,12 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
     }
     bool canAdd = item.editable && !item.fixed && (!item.maxSize || a.size() < item.maxSize);
     lv_obj_t* r = nullptr;
-    auto button = [&](RowRef::Kind kind, const std::string& t) {
+    auto act = [&](RowRef::Kind kind, const std::string& t) {
         auto rr = std::make_unique<RowRef>();
         rr->ui = this;
         rr->list = b.index;
         rr->kind = kind;
-        lv_obj_t* btn = lv_button_create(r);
-        lv_obj_t* l = lv_label_create(btn);
-        setLabel(l, t);
-        lv_obj_center(l);
+        lv_obj_t* btn = button(r, t);
         lv_obj_add_event_cb(btn, onRow, LV_EVENT_CLICKED, rr.get());
         b.rows.push_back(std::move(rr));
         return btn;
@@ -208,7 +209,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
             std::string placeholder = "New " + model::humanize(item.key);
             lv_textarea_set_placeholder_text(field, fit(placeholder).c_str());
         }
-        lv_obj_t* plus = button(RowRef::Add, named ? LV_SYMBOL_PLUS : LV_SYMBOL_PLUS " Add");
+        lv_obj_t* plus = act(RowRef::Add, named ? LV_SYMBOL_PLUS : LV_SYMBOL_PLUS " Add");
         if (!named) lv_obj_set_flex_grow(plus, 1);
         RowRef* add = b.rows.back().get();
         add->field = field;
@@ -222,7 +223,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
         if (!r || named) line();
         std::string t = item.suggestLabel;
         if (t.empty()) t = model::humanize(item.suggest.view().substr(item.suggest.view().rfind('/') + 1));
-        lv_obj_t* look = button(RowRef::Suggest, t);
+        lv_obj_t* look = act(RowRef::Suggest, t);
         lv_obj_set_flex_grow(look, 1);
         focusable(look);
     }
@@ -380,12 +381,8 @@ void LvglUi::addElement(Bound& b, const std::string& key) {
 
 void LvglUi::removeFooter() {
     lv_obj_t* r = row(content_, false);
-    lv_obj_t* btn = lv_button_create(r);
+    lv_obj_t* btn = button(r, LV_SYMBOL_TRASH " Remove", "danger");
     lv_obj_set_width(btn, LV_PCT(100));
-    lv_obj_set_style_bg_color(btn, lv_palette_main(LV_PALETTE_RED), 0);
-    lv_obj_t* t = lv_label_create(btn);
-    setLabel(t, LV_SYMBOL_TRASH " Remove");
-    lv_obj_center(t);
     lv_obj_add_event_cb(
         btn,
         [](lv_event_t* e) {
@@ -394,6 +391,91 @@ void LvglUi::removeFooter() {
         },
         LV_EVENT_CLICKED, this);
     focusable(btn);
+}
+
+// Where the element is in its list: its size when it isn't there.
+size_t LvglUi::placeOf(JsonArrayConst list) const {
+    const Route& r = route_.back();
+    if (r.keyField.empty()) return static_cast<size_t>(strtoul(r.id.c_str(), nullptr, 10));
+    size_t i = 0;
+    for (JsonVariantConst e : list) {
+        const char* k = e[r.keyField];
+        if (k && r.id == k) break;
+        i++;
+    }
+    return i;
+}
+
+// Its place (ui.reorder), and a button to move it up and down.
+void LvglUi::moveFooter() {
+    lv_obj_t* r = row(content_, false);
+    auto move = [this, r](const char* symbol) {
+        lv_obj_t* b = button(r, symbol);
+        lv_obj_set_size(b, m_.compact ? 40 : 64, m_.button);
+        lv_obj_add_event_cb(
+            b,
+            [](lv_event_t* e) {
+                LvglUi* ui = static_cast<LvglUi*>(lv_event_get_user_data(e));
+                ui->moveElement(lv_event_get_target_obj(e) == ui->moveDown_);
+            },
+            LV_EVENT_CLICKED, this);
+        focusable(b);
+        return b;
+    };
+    moveUp_ = move(LV_SYMBOL_UP);
+    place_ = label(r, "", true);
+    lv_obj_set_style_text_align(place_, LV_TEXT_ALIGN_CENTER, 0);
+    moveDown_ = move(LV_SYMBOL_DOWN);
+    showPlace();
+}
+
+void LvglUi::showPlace() {
+    if (!place_) return;
+    JsonArrayConst a = listValue_.as<JsonArrayConst>();
+    size_t at = placeOf(a), n = a.size();
+    bool can = at < n && !moving_ && !offline_ && access_.allows(nodeRoot(), route_.back().above);
+    if (at < n) setLabel(place_, std::to_string(at + 1) + " of " + std::to_string(n));
+    Widgets::able(moveUp_, can && at > 0);
+    Widgets::able(moveDown_, can && at + 1 < n);
+}
+
+// The list is written in its new order: a keyed one's keys, which keep the
+// elements as they are, or an array's values.
+void LvglUi::moveElement(bool down) {
+    JsonArrayConst a = listValue_.as<JsonArrayConst>();
+    const Route& r = route_.back();
+    size_t at = placeOf(a), to = down ? at + 1 : at - 1;
+    if (moving_ || at >= a.size() || to >= a.size() || listValue_.overflowed()) return;
+    JsonDocument out;
+    JsonArray order = out.to<JsonArray>();
+    for (size_t i = 0; i < a.size(); i++) {
+        JsonVariantConst e = a[i == at ? to : i == to ? at : i];
+        if (r.scalar) {
+            order.add(e);
+        } else {
+            order.add<JsonObject>()[r.keyField] = e[r.keyField];
+        }
+    }
+    if (out.overflowed()) {
+        toast(r.title + ": out of memory");
+        return;
+    }
+    moving_ = true;
+    showPlace();
+    send(r.list, jsonOf(out.as<JsonVariantConst>()), r.title, [this, to] {
+        moving_ = false;
+        Route& now = route_.back();
+        if (now.scalar) {
+            // An array's element is its index: the page follows it there.
+            now.id = std::to_string(to);
+            now.path = now.list + "/" + now.id;
+            size_t space = now.title.rfind(' ');
+            now.title = now.title.substr(0, space == std::string::npos ? 0 : space + 1) + std::to_string(to + 1);
+            page_.path = page_.cards[0].path = page_.cards[0].items[0].path = now.path;
+            setTitle(now.title);
+        }
+        poll();  // the list as it is now
+    });
 }
 
 void LvglUi::removeElement() {
@@ -433,13 +515,15 @@ void LvglUi::removeElement() {
 }
 
 void LvglUi::send(const std::string& path, const std::string& json, const std::string& what, std::function<void()> done) {
-    if (offlineRefused(what)) return;
+    if (offlineRefused(what, path)) return;
     std::weak_ptr<int> alive = alive_;
     uint32_t gen = gen_;
     bool sent = client_.set(path, json, [this, alive, gen, path, what, done](Status s, JsonVariantConst body) {
         if (alive.expired() || gen != gen_) return;
         if (s != Status::Ok) {
             error(what, s, body);
+            moving_ = false;
+            showPlace();
             // Lists drawn again from the values the device has.
             for (auto& b : bound_) {
                 if (b->widget == Widget::List || b->widget == Widget::Table) b->shown.clear();
@@ -458,7 +542,10 @@ void LvglUi::send(const std::string& path, const std::string& json, const std::s
         }
         if (done) done();
     });
-    if (!sent) toast(what + ": not sent");
+    if (!sent) {
+        moving_ = false;
+        toast(what + ": not sent");
+    }
 }
 
 }  // namespace tesserui

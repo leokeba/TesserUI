@@ -3,6 +3,8 @@
 
 #if __has_include(<lvgl.h>)
 
+#include "tesserui/lvgl_icons.h"
+
 namespace tesserui {
 
 lv_obj_t* LvglUi::row(lv_obj_t* parent, bool column) {
@@ -29,12 +31,138 @@ lv_obj_t* LvglUi::label(lv_obj_t* parent, const std::string& t, bool grow) {
     return l;
 }
 
+namespace {
+
+// The icons as a font (lvgl_icons.h): one glyph each, in the text's color.
+const lv_font_t* iconFont() {
+    static lv_font_fmt_txt_cmap_t map;
+    static lv_font_fmt_txt_dsc_t dsc;
+    static lv_font_t font;
+    if (font.dsc) return &font;
+    map.range_start = kFirstIcon;
+    map.range_length = sizeof(kIconNames) / sizeof(kIconNames[0]);
+    map.glyph_id_start = 1;
+    map.type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY;
+    dsc.glyph_bitmap = kIconBitmaps;
+    dsc.glyph_dsc = kIconGlyphs;
+    dsc.cmaps = &map;
+    dsc.cmap_num = 1;
+    dsc.bpp = 4;
+    font.get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt;
+    font.get_glyph_bitmap = lv_font_get_bitmap_fmt_txt;
+    font.line_height = kIconSize;
+    font.dsc = &dsc;
+    return &font;
+}
+
+}  // namespace
+
+// An icon by its name (ui.icon), in its text's color. Null: no such one.
+lv_obj_t* LvglUi::icon(lv_obj_t* parent, std::string_view name) {
+    constexpr size_t kCount = sizeof(kIconNames) / sizeof(kIconNames[0]);
+    size_t i = 0;
+    while (i < kCount && name != kIconNames[i]) i++;
+    if (i == kCount) return nullptr;
+    lv_obj_t* l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, iconFont(), 0);
+    uint32_t c = kFirstIcon + static_cast<uint32_t>(i);  // three bytes of UTF-8
+    const char glyph[4] = {static_cast<char>(0xE0 | (c >> 12)), static_cast<char>(0x80 | ((c >> 6) & 0x3F)),
+                           static_cast<char>(0x80 | (c & 0x3F)), 0};
+    lv_label_set_text(l, glyph);
+    return l;
+}
+
+// An item's label after its icon, if it has one: in a row, or in a column,
+// where the two get a line of their own.
+lv_obj_t* LvglUi::named(lv_obj_t* parent, const Item& item, bool grow, bool column) {
+    if (item.icon.empty()) {
+        lv_obj_t* l = label(parent, item.label, grow);
+        helps(l, &item);
+        return l;
+    }
+    lv_obj_t* line = column ? row(parent, false) : parent;
+    if (column) {
+        lv_obj_set_style_min_height(line, 0, 0);
+        lv_obj_set_clickable(line, false);  // taps go to what it is in
+    }
+    icon(line, item.icon.view());
+    lv_obj_t* l = label(line, item.label, grow || column);
+    helps(l, &item);
+    return l;
+}
+
+void LvglUi::helps(lv_obj_t* l, const Item* item) {
+    // An action's argument has no node of its own to read.
+    if (!item->described || (drafting_ && drafts_[drafting_ - 1].action)) return;
+    lv_obj_add_style(l, &helpStyle_, 0);
+    lv_obj_set_clickable(l, true);
+    lv_obj_set_ext_click_area(l, 6);
+    lv_obj_set_user_data(l, const_cast<Item*>(item));
+    lv_obj_add_event_cb(
+        l,
+        [](lv_event_t* e) {
+            const Item* i = static_cast<const Item*>(lv_obj_get_user_data(lv_event_get_target_obj(e)));
+            static_cast<LvglUi*>(lv_event_get_user_data(e))->describe(i->path);
+        },
+        LV_EVENT_CLICKED, this);
+}
+
+// The description at `path`, read now: a page only keeps that there is one.
+void LvglUi::describe(const std::string& path) {
+    auto tell = [this](JsonVariantConst schema) {
+        const char* t = schema["description"];
+        if (t && *t) question_.tell(t, font_);
+        return t && *t;
+    };
+    const Route& r = route_.back();
+    if (!r.list.empty()) {  // an element's: its list's schema has it
+        tell(model::schemaAt(elementSchema_.as<JsonObjectConst>(), std::string_view(path).substr(page_.path.size())));
+        return;
+    }
+    if (view_) {  // the view may have its own words
+        for (const model::ViewPart& part : view_->parts) {
+            JsonDocument doc;
+            if (part.path == path && !deserializeJson(doc, part.doc) && tell(doc.as<JsonVariantConst>())) return;
+        }
+    }
+    schema(path, 0, [this, tell](Status s, JsonVariantConst body) {
+        if (s != Status::Ok) {
+            error("", s, body);
+        } else {
+            tell(body);
+        }
+    });
+}
+
+// A button and what it says. `style` is ui.style: "primary" or "danger" stand
+// out, "quiet" doesn't; else it is neutral, as on the web.
+lv_obj_t* LvglUi::button(lv_obj_t* parent, const std::string& t, std::string_view style, std::string_view iconName) {
+    lv_obj_t* b = lv_button_create(parent);
+    if (style == "danger") {
+        lv_obj_add_style(b, &dangerStyle_, 0);
+    } else if (style == "quiet") {
+        lv_obj_add_style(b, &quietStyle_, 0);
+    } else if (style != "primary") {  // the theme's own
+        lv_obj_add_style(b, &neutralStyle_, 0);
+    }
+    if (!iconName.empty() && icon(b, iconName)) {
+        lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(b, 6, 0);
+    }
+    lv_obj_t* l = lv_label_create(b);
+    setLabel(l, t);
+    lv_obj_center(l);
+    return b;
+}
+
 // A heading that opens and closes the body under it, built when it is first
 // opened: a page's advanced settings are often most of it, and a board
 // without PSRAM has no room for rows nobody looks at (section 10.2).
-lv_obj_t* LvglUi::collapsible(lv_obj_t* parent, const std::string& t, std::function<void(lv_obj_t*)> build) {
+lv_obj_t* LvglUi::collapsible(lv_obj_t* parent, const std::string& t, std::function<void(lv_obj_t*)> build, std::string_view iconName) {
     lv_obj_t* head = row(parent, false);
     lv_obj_set_clickable(head, true);
+    if (!iconName.empty()) icon(head, iconName);
     lv_obj_t* l = lv_label_create(head);
     setLabel(l, LV_SYMBOL_RIGHT " " + t);
     lv_obj_set_style_text_opa(l, LV_OPA_80, 0);
@@ -60,7 +188,7 @@ lv_obj_t* LvglUi::collapsible(lv_obj_t* parent, const std::string& t, std::funct
 void LvglUi::toggle(Fold& f, lv_obj_t* head) {
     bool opening = lv_obj_is_hidden(f.body);
     lv_obj_set_hidden(f.body, !opening);
-    lv_obj_t* l = lv_obj_get_child(head, 0);
+    lv_obj_t* l = lv_obj_get_child(head, -1);  // after its icon
     // The symbol is the first 3 bytes (one private-use code point).
     std::string now = std::string(opening ? LV_SYMBOL_DOWN : LV_SYMBOL_RIGHT) + (lv_label_get_text(l) + 3);
     lv_label_set_text(l, now.c_str());  // fitted when it was made
@@ -95,6 +223,7 @@ void LvglUi::filled(size_t first) {
         Bound& b = *bound_[i];
         if (b.widget == Widget::Select && b.item && !b.item->optionsFrom.empty()) loadChoices(b);
     }
+    dimAway(first);
 }
 
 // LVGL aborts, or draws nothing, when an allocation fails: a page stops
@@ -120,9 +249,16 @@ lv_obj_t* LvglUi::card(const Item& section) {
     if (section.label.empty()) return c;
     if (section.collapsed) {
         const Item* sec = &section;
-        return collapsible(c, section.label, [this, sec](lv_obj_t* body) { this->section(body, *sec); });
+        return collapsible(c, section.label, [this, sec](lv_obj_t* body) {
+            if (sec->described) {  // the heading opens and closes: a line for it
+                lv_obj_t* about = label(body, "About", false);
+                lv_obj_set_style_text_opa(about, LV_OPA_80, 0);
+                helps(about, sec);
+            }
+            this->section(body, *sec);
+        }, sec->icon.view());
     }
-    lv_obj_t* t = label(c, section.label, false);
+    lv_obj_t* t = named(c, section, false, true);
 #if LV_FONT_MONTSERRAT_16
     if (!m_.compact) lv_obj_set_style_text_font(t, &lv_font_montserrat_16, 0);
 #endif
@@ -180,7 +316,7 @@ void LvglUi::items(lv_obj_t* parent, const std::vector<Item>& list) {
                 lv_obj_set_style_pad_top(sub, 4, 0);
                 Bound& b = bind(item, sub);
                 b.section = true;
-                lv_obj_t* h = label(sub, item.label, false);
+                lv_obj_t* h = named(sub, item, false, true);
                 lv_obj_set_style_text_opa(h, LV_OPA_80, 0);
                 lv_obj_set_style_text_color(h, lv_palette_lighten(LV_PALETTE_BLUE, 2), 0);
                 if (item.form) {
@@ -215,6 +351,7 @@ void LvglUi::link(lv_obj_t* parent, const Item& item, const Route& target) {
     lv_obj_t* r = row(parent, false);
     lv_obj_set_clickable(r, true);
     lv_obj_t* summary = nullptr;
+    if (!item.icon.empty()) icon(r, item.icon.view());
     if (item.summary.empty()) {
         label(r, item.label, true);
     } else {
@@ -269,13 +406,10 @@ void LvglUi::log(lv_obj_t* parent, const Item& item) {
     lv_obj_t* clear = row(parent, false);
     lv_obj_set_style_pad_all(clear, 0, 0);
     lv_obj_set_flex_align(clear, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t* b = lv_button_create(clear);
+    lv_obj_t* b = button(clear, "Clear", "quiet");
     lv_obj_set_height(b, m_.compact ? 22 : 26);
     lv_obj_set_style_pad_hor(b, 8, 0);
     lv_obj_set_style_pad_ver(b, 0, 0);
-    lv_obj_t* bl = lv_label_create(b);
-    lv_label_set_text(bl, "Clear");
-    lv_obj_center(bl);
     lv_obj_add_event_cb(b, [](lv_event_t* e) { static_cast<lcd::LogBox*>(lv_event_get_user_data(e))->clear(); }, LV_EVENT_CLICKED,
                         logs_.back().get());
 }

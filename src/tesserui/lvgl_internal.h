@@ -24,6 +24,9 @@ constexpr uint32_t kThrottleMs = 100;  // sliders: one write per 100 ms while dr
 // from it after the last row is drawn.
 constexpr size_t kBuildReserve = 20 * 1024;
 
+// An icon beside a label, and the gap after it.
+constexpr int32_t kIconRoom = 22;
+
 // What a value or a string is as JSON.
 std::string jsonOf(JsonVariantConst v);
 std::string jsonString(std::string_view s);

@@ -295,13 +295,16 @@ extern "C" void app_main() {
     tesser::LocalClient client(api);
     tesserui::LvglUi ui(client, display);
     if (lv_indev_t* buttons = board::buttons()) ui.input(buttons);  // no touchscreen
-    // Signed in to a node: the gateway presents the token to it.
-    ui.onSignIn([](const std::string&, const std::string& device, const std::string& token) {
+    // Signed in to a node: the gateway presents the token to it, or none any
+    // more once signed out.
+    auto present = [](const std::string& device, const std::string& token) {
         tesser::PeerAddress address;
         if (!parseDevice(device, address)) return;
         tesser::Lock lock(api);
         if (tesser::RemoteNode* node = tesser::RemoteNode::byDevice(*peersObject, address)) node->setToken(token);
-    });
+    };
+    ui.onSignIn([present](const std::string&, const std::string& device, const std::string& token) { present(device, token); });
+    ui.onSignOut([present](const std::string&, const std::string& device) { present(device, ""); });
     ui.begin("/");
     ESP_ERROR_CHECK(serialApi.begin());  // requests over the console, in its own task
 

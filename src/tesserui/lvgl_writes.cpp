@@ -52,14 +52,14 @@ void LvglUi::restore(Bound& b) {
     sync(b);
 }
 
-bool LvglUi::offlineRefused(const std::string& what) {
-    if (!offline_) return false;
+bool LvglUi::offlineRefused(const std::string& what, std::string_view path) {
+    if (!offlineAt(path)) return false;
     toast(what + ": the node is offline");
     return true;
 }
 
 void LvglUi::write(Bound& b, const std::string& json) {
-    if (offlineRefused(b.item->label)) {
+    if (offlineRefused(b.item->label, b.item->path)) {
         b.shown.clear();
         sync(b);
         return;
@@ -153,7 +153,7 @@ void LvglUi::confirmThen(Bound& b, const std::string& arg) {
 }
 
 void LvglUi::call(Bound& b, const std::string& arg) {
-    if (offlineRefused(b.item->label)) return;
+    if (offlineRefused(b.item->label, b.item->path)) return;
     bool hold = b.item->widget == Widget::Hold;
     bool release = hold && arg == "false";
     // A hold's repeat waits for the last one: through a gateway, they would
@@ -257,21 +257,17 @@ void LvglUi::form(lv_obj_t* parent, const Item& sec) {
     reset.section = true;
     reset.draft = 0;
     reset.draftReset = d + 1;
-    lv_obj_t* rb = lv_button_create(line);
-    lv_obj_t* rl = lv_label_create(rb);
-    setLabel(rl, "Reset");
+    lv_obj_t* rb = button(line, "Reset", "quiet");
     lv_obj_add_state(rb, LV_STATE_DISABLED);  // until something is edited
     lv_obj_add_event_cb(rb, onEvent, LV_EVENT_CLICKED, &reset);
     Bound& apply = bind(submit ? *submit : sec, nullptr);
     apply.section = true;
     apply.draft = 0;
     apply.draftApply = d + 1;
-    lv_obj_t* ab = lv_button_create(line);
+    // What a form is for: it stands out unless told otherwise.
+    std::string_view style = submit && !submit->style.empty() ? submit->style.view() : "primary";
+    lv_obj_t* ab = button(line, submit ? submit->label : "Apply", style, submit ? submit->icon.view() : std::string_view());
     lv_obj_set_flex_grow(ab, 1);
-    if (submit && submit->style == "danger") lv_obj_set_style_bg_color(ab, lv_palette_main(LV_PALETTE_RED), 0);
-    lv_obj_t* al = lv_label_create(ab);
-    setLabel(al, submit ? submit->label.c_str() : "Apply");
-    lv_obj_center(al);
     lv_obj_add_event_cb(ab, onEvent, LV_EVENT_CLICKED, &apply);
     focusable(rb);
     focusable(ab);
@@ -307,12 +303,10 @@ void LvglUi::params(lv_obj_t* parent, const Item& act) {
     b.section = true;
     b.draft = 0;
     b.draftApply = d + 1;
-    b.button = lv_button_create(r);
+    // A page that is this action's alone (signing in) has it stand out.
+    std::string_view style = !act.style.empty() ? act.style.view() : route_.back().signIn ? "primary" : "";
+    b.button = button(r, act.label, style, act.icon.view());
     lv_obj_set_width(b.button, LV_PCT(100));
-    if (act.style == "danger") lv_obj_set_style_bg_color(b.button, lv_palette_main(LV_PALETTE_RED), 0);
-    lv_obj_t* t = lv_label_create(b.button);
-    setLabel(t, act.label.c_str());
-    lv_obj_center(t);
     lv_obj_add_event_cb(b.button, onEvent, LV_EVENT_CLICKED, &b);
     focusable(b.button);
     b.result = lv_label_create(r);
@@ -350,7 +344,7 @@ void LvglUi::resetDraft(size_t d) {
 
 void LvglUi::submitDraft(size_t d) {
     Draft& dr = drafts_[d];
-    if (dr.busy || offlineRefused(dr.item->label)) return;
+    if (dr.busy || offlineRefused(dr.item->label, dr.path)) return;
     JsonDocument patch;
     JsonObject root = patch.to<JsonObject>();
     for (auto& bp : bound_) {

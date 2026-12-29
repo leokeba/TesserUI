@@ -291,6 +291,7 @@ struct Builder {
         item.path = std::string(path);
         const char* label = str(s, "label");
         item.label = label ? std::string(label) : humanize(name);
+        item.described = nonEmpty(str(s, "description"));
         item.advanced = uiTrue(s, "advanced");
         item.hidden = uiTrue(s, "hidden");
         Access need = higher(inherited, s["access"].is<const char*>() ? parseAccess(s["access"].as<const char*>()) : Access::None);
@@ -1062,6 +1063,7 @@ static TESSERUI_NOINLINE void wholePage(Builder& b, Page& page, JsonObjectConst 
                                  std::string_view last) {
     Item leaf = b.leaf(last.empty() ? std::string_view("root") : last, path, s, parentPath(path));
     leaf.label.clear();
+    leaf.described = false;  // the page has it
     Item card;
     card.kind = ItemKind::Section;
     card.schemaType = NodeType::Object;
@@ -1115,6 +1117,7 @@ static TESSERUI_NOINLINE void arrange(Builder& b, Page& page, Item& top, std::ve
             card.advancedItems.clear();
             card.path = item.path;
             card.label = item.label;
+            card.described = item.described;
             item.label.clear();
             card.items.push_back(std::move(item));
             page.cards.push_back(std::move(card));
@@ -1213,6 +1216,7 @@ Page buildPage(JsonObjectConst s, std::string_view path, std::string_view root, 
     } else {
         page.label = root == path ? std::string(last) : humanize(last);
     }
+    page.described = nonEmpty(str(s, "description"));
     NodeType t = typeOf(s);
     // An object with ui.page and sub-entries (section 6.3): its page is their
     // index, a card of links after its own values.
@@ -1237,6 +1241,7 @@ Page buildPage(JsonObjectConst s, std::string_view path, std::string_view root, 
         b.section(page.cards.back(), last, path, s, 1, parentPath(path), promoted);
         page.cards.back().label.clear();
         page.cards.back().icon.clear();
+        page.cards.back().described = false;
         for (Item& p : promoted) page.cards.push_back(std::move(p));
         return page;
     }

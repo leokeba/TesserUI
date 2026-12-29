@@ -186,6 +186,7 @@ void LvglUi::setValues(JsonVariantConst body, const std::string& at) {
         values_.set(body);
     }
     hasValues_ = true;
+    showPlace();
 }
 
 JsonVariantConst LvglUi::elementOf(JsonVariantConst list) const {
@@ -244,7 +245,13 @@ void LvglUi::onNotification(JsonObjectConst envelope) {
         }
         return;
     }
-    if (!stubPath_.empty() && model::isUnder(stubPath_, path) && hasNull(envelope["body"])) readStub();
+    if (!stubPath_.empty() && model::isUnder(stubPath_, path) && hasNull(envelope["body"])) {
+        if (shown_.empty()) {
+            readStub();
+        } else {
+            readStubs();
+        }
+    }
     if (!watch_.path.empty() && watch_.has && (model::isUnder(path, watch_.path) || model::isUnder(watch_.path, path))) {
         applyTo(watch_.values, watch_.path, path, envelope["body"]);
         followBounds();
@@ -377,14 +384,14 @@ void LvglUi::conditions(Bound& b) {
     }
     // Enabled: by its conditions, the client's level, the node online, and
     // for a call, not while it is in flight.
-    bool on = (b.item->enabledWhen.empty() || holds(b.item->enabledWhen)) && allowed(*b.item) && !offline_;
+    bool on = (b.item->enabledWhen.empty() || holds(b.item->enabledWhen)) && allowed(*b.item) && !offlineAt(b.item->path);
     if (b.item->isAction() && b.pending > 0 && b.item->widget != Widget::Hold) on = false;
     if (!on && b.hold) {
         // LVGL tells a disabled button nothing, its release included: the
         // calls would go on without a finger.
         lv_timer_delete(b.hold);
         b.hold = nullptr;
-        if (!offline_) call(b, "false");
+        if (!offlineAt(b.item->path)) call(b, "false");
     }
     if (b.widget == Widget::Link || b.section) return;
     if (auto enable = Widgets::of(b.widget).enable) {  // its controls are inside

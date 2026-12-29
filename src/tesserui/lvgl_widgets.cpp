@@ -158,38 +158,31 @@ void LvglUi::leaf(lv_obj_t* parent, const Item& item) {
         return;
     }
     const Widgets::Type& type = Widgets::of(w);
-    // A read-only string can be long (a log's tail, a message): it takes a
-    // line of its own and wraps, where a number's readout sits beside its
-    // label. One that fits stays beside the label.
     bool column = type.traits & Widgets::kOwnLine;
-    if (!column && w == Widget::Readout && item.schemaType == NodeType::String) {
-        JsonVariantConst v = valueAt(item.path);
-        std::string shown = v.isUnbound() || v.isNull() ? std::string() : text(v);
-        int32_t avail = lv_display_get_horizontal_resolution(display_) - 2 * m_.pad - 2 * m_.cardPad;
-        column = textWidth(shown, font_) > avail - textWidth(item.label, font_) - 12;
-    }
+    bool warning = item.style == "warning";
     if (!column) {
         // A label and its control on one line, as the web puts them, unless
         // the control leaves the label too little: then the control takes
         // the line under it. Shrinking the label instead broke long words
         // per character ("T a r g e t").
         int32_t avail = lv_display_get_horizontal_resolution(display_) - 2 * m_.pad - 2 * m_.cardPad;
+        if (!item.icon.empty()) avail -= kIconRoom;
         if (textWidth(item.label, font_) + 6 + (type.width ? type.width(*this, item) : 0) > avail) column = true;
     }
     lv_obj_t* r = row(parent, column);
     lv_obj_t* top = column ? row(r, false) : r;
-    label(top, item.label, true);
+    if (warning) {
+        lv_obj_add_style(r, &warningStyle_, 0);
+        lv_obj_set_style_text_color(icon(top, item.icon.empty() ? "alert" : item.icon.view()), lv_palette_main(LV_PALETTE_AMBER), 0);
+        label(top, item.label, true);
+    } else {
+        named(top, item, true);
+    }
     Bound& b = bind(item, r);
     b.beside = top;
     if ((type.traits & Widgets::kValueText) && !(w == Widget::Chart && item.schemaType == NodeType::Array)) {
         b.value = lv_label_create(top);
         setLabel(b.value, "\xE2\x80\x93");  // – until the value comes
-        if (item.style == "warning") lv_obj_set_style_text_color(b.value, lv_palette_main(LV_PALETTE_AMBER), 0);
-        if (w == Widget::Readout && column) {
-            // Down its own line: the whole value, wrapped.
-            lv_obj_set_width(b.value, LV_PCT(100));
-            lv_label_set_long_mode(b.value, LV_LABEL_LONG_MODE_WRAP);
-        }
     }
     control(b, column ? r : top, w);
     if (w == Widget::Password || (item.secret && (w == Widget::Text || w == Widget::Textarea))) eye(b, top);
@@ -245,7 +238,7 @@ void LvglUi::action(lv_obj_t* parent, const Item& item) {
         bool own = (type.traits & Widgets::kOwnLine) && field != Widget::Text && field != Widget::Password;
         if (own) {
             lv_obj_t* top = row(r, false);
-            label(top, item.label, true);
+            named(top, item, true);
             if (field == Widget::Slider) {
                 b.value = lv_label_create(top);
                 setLabel(b.value, "");
@@ -264,16 +257,12 @@ void LvglUi::action(lv_obj_t* parent, const Item& item) {
     } else {
         line = row(r, false);
     }
-    b.button = lv_button_create(line);
+    b.button = button(line, item.label, item.style.view(), item.icon.view());
     if (hasField) {
         lv_obj_set_flex_grow(b.button, 1);
     } else {
         lv_obj_set_width(b.button, LV_PCT(100));
     }
-    if (item.style == "danger") lv_obj_set_style_bg_color(b.button, lv_palette_main(LV_PALETTE_RED), 0);
-    lv_obj_t* t = lv_label_create(b.button);
-    setLabel(t, item.label.c_str());
-    lv_obj_center(t);
     if (item.widget == Widget::Hold) {
         for (lv_event_code_t code : {LV_EVENT_PRESSED, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST}) {
             lv_obj_add_event_cb(b.button, onEvent, code, &b);
@@ -339,7 +328,7 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
                     b.hold = lv_timer_create(
                         [](lv_timer_t* t) {
                             Bound* hb = static_cast<Bound*>(lv_timer_get_user_data(t));
-                            if (!hb->ui->offline_) hb->ui->call(*hb, "true");
+                            if (!hb->ui->offlineAt(hb->item->path)) hb->ui->call(*hb, "true");
                         },
                         item.keepalive ? item.keepalive : 300, &b);
                 }

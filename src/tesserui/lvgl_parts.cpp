@@ -197,13 +197,26 @@ void Question::ask(const std::string& text, const lv_font_t* font, std::function
     if (box_) return;
     yes_ = std::move(yes);
     no_ = std::move(no);
+    show(text, font, "Cancel", "OK");
+}
+
+void Question::tell(const std::string& text, const lv_font_t* font) {
+    if (box_) return;
+    show(text, font, "Close", nullptr);
+    // A long one scrolls above its button.
+    lv_obj_set_style_max_height(box_, LV_PCT(90), 0);
+    lv_obj_set_style_max_height(lv_msgbox_get_content(box_), lv_display_get_vertical_resolution(lv_obj_get_display(box_)) / 2, 0);
+}
+
+void Question::show(const std::string& text, const lv_font_t* font, const char* no, const char* yes) {
     box_ = lv_msgbox_create(nullptr);
+    lv_obj_set_style_max_width(box_, LV_PCT(96), 0);  // it is 260 pixels wide
     lv_msgbox_add_text(box_, fit(text, font).c_str());
-    lv_obj_t* cancel = lv_msgbox_add_footer_button(box_, "Cancel");
-    ok_ = lv_msgbox_add_footer_button(box_, "OK");
-    lv_obj_t* answers[2] = {cancel, ok_};
-    focus_.modal(answers, 2, false);
-    for (lv_obj_t* o : answers) lv_obj_add_event_cb(o, onAnswer, LV_EVENT_CLICKED, this);
+    lv_obj_t* answers[2] = {lv_msgbox_add_footer_button(box_, no), yes ? lv_msgbox_add_footer_button(box_, yes) : nullptr};
+    ok_ = answers[1];
+    size_t n = yes ? 2 : 1;
+    focus_.modal(answers, n, false);
+    for (size_t i = 0; i < n; i++) lv_obj_add_event_cb(answers[i], onAnswer, LV_EVENT_CLICKED, this);
 }
 
 void Question::onAnswer(lv_event_t* e) {

@@ -147,11 +147,8 @@ void LvglUi::drawSuggestions(JsonArrayConst found) {
         focusable(line);
         bound_.push_back(std::move(b));
     }
-    lv_obj_t* again = lv_button_create(content_);
+    lv_obj_t* again = button(content_, LV_SYMBOL_REFRESH " " + r.title);
     lv_obj_set_width(again, LV_PCT(100));
-    lv_obj_t* l = lv_label_create(again);
-    setLabel(l, LV_SYMBOL_REFRESH " " + r.title);
-    lv_obj_center(l);
     lv_obj_add_event_cb(
         again,
         [](lv_event_t* e) {
@@ -168,6 +165,7 @@ void LvglUi::drawSuggestions(JsonArrayConst found) {
 // The page is built already, from the elements' schema. Its values are the
 // draft: what was suggested, then what is typed.
 void LvglUi::drawFresh() {
+    drawTitle();
     JsonDocument given;
     if (!route_.back().given.empty()) deserializeJson(given, route_.back().given.c_str());
     adopt(given.as<JsonObjectConst>(), elementSchema_.as<JsonObjectConst>(), values_.to<JsonObject>());
@@ -190,11 +188,8 @@ void LvglUi::drawFresh() {
     }
     drafting_ = 0;
 
-    lv_obj_t* save = lv_button_create(content_);
+    lv_obj_t* save = button(content_, "Save", "primary");
     lv_obj_set_width(save, LV_PCT(100));
-    lv_obj_t* l = lv_label_create(save);
-    setLabel(l, "Save");
-    lv_obj_center(l);
     lv_obj_add_event_cb(save, [](lv_event_t* e) { static_cast<LvglUi*>(lv_event_get_user_data(e))->saveFresh(); }, LV_EVENT_CLICKED, this);
     drafts_[0].apply = save;
     focusable(save);
@@ -210,7 +205,7 @@ void LvglUi::drawFresh() {
 // (TesserAPI section 4.4). A key the list has already: that element, patched.
 void LvglUi::saveFresh() {
     const Route& r = route_.back();
-    if (drafts_[0].busy || offlineRefused(r.title)) return;
+    if (drafts_[0].busy || offlineRefused(r.title, r.list)) return;
     const char* key = r.keyField.empty() ? nullptr : values_[r.keyField].as<const char*>();
     if (!r.keyField.empty() && (!key || !*key)) {
         const char* name = elementSchema_["children"][r.keyField]["label"];

@@ -62,6 +62,11 @@ public:
     // The UI asks the node's whoami again afterwards.
     using SignInHandler = std::function<void(const std::string& node, const std::string& device, const std::string& token)>;
     void onSignIn(SignInHandler handler) { onSignIn_ = std::move(handler); }
+    // What signing out does, the other way: setToken("") for a remote node.
+    // With it, the header's level (or the node menu's) signs out, after
+    // asking; without it, it opens the login again.
+    using SignOutHandler = std::function<void(const std::string& node, const std::string& device)>;
+    void onSignOut(SignOutHandler handler) { onSignOut_ = std::move(handler); }
     // The font of every text, for units beyond ASCII and degrees (µ, Ω).
     // Call it before begin().
     void font(const lv_font_t* font) { font_ = font; }
@@ -227,13 +232,21 @@ private:
     Bound& bind(const model::Item& item, lv_obj_t* row);
     lv_obj_t* row(lv_obj_t* parent, bool column);
     lv_obj_t* label(lv_obj_t* parent, const std::string& text, bool grow);
+    lv_obj_t* icon(lv_obj_t* parent, std::string_view name);
+    // A tap on `label` tells what `item` has as a description; null: the page.
+    void helps(lv_obj_t* label, const model::Item* item);
+    void describe(const std::string& path);
+    void drawTitle();
+    lv_obj_t* named(lv_obj_t* parent, const model::Item& item, bool grow, bool column = false);
+    lv_obj_t* button(lv_obj_t* parent, const std::string& text, std::string_view style = {}, std::string_view icon = {});
     void focusable(lv_obj_t* obj) { focus_.add(obj); }
     std::string fit(std::string_view text) const { return lcd::fit(text, font_); }
     void setLabel(lv_obj_t* label, const char* text);
     void setLabel(lv_obj_t* label, const std::string& text) { setLabel(label, text.c_str()); }
     static void onSliderKey(lv_event_t* e);
     // `build` fills its body, the first time it is opened.
-    lv_obj_t* collapsible(lv_obj_t* parent, const std::string& title, std::function<void(lv_obj_t*)> build);
+    lv_obj_t* collapsible(lv_obj_t* parent, const std::string& title, std::function<void(lv_obj_t*)> build,
+                          std::string_view icon = {});
     void toggle(Fold& fold, lv_obj_t* head);
     // The controls bound since `first` get their values, choices, conditions.
     void filled(size_t first);
@@ -271,6 +284,10 @@ private:
               std::function<void()> done = nullptr);
     void addElement(Bound& list, const std::string& key);
     void removeElement();
+    void moveFooter();
+    size_t placeOf(JsonArrayConst list) const;
+    void showPlace();
+    void moveElement(bool down);
     void showSuggestions();
     void drawSuggestions(JsonArrayConst found);
     void drawFresh();
@@ -283,6 +300,7 @@ private:
     void ensureEvents();
     void ensureAuth();
     void openSignIn();
+    void accountTapped();
     void updateHeader();
     bool narrow() const;  // no room for more than a button beside the title
     void openActions();
@@ -296,7 +314,13 @@ private:
     void setOffline(bool offline);
     void loadChoices(Bound& b);
     void keepAlive(uint32_t now);
-    bool offlineRefused(const std::string& what);
+    bool offlineRefused(const std::string& what, std::string_view path);
+    // Whether the node `path` belongs to is known to be offline.
+    bool offlineAt(std::string_view path) const;
+    void watchNodes();
+    void readStubs();
+    void nodeState(const std::string& root, bool online);
+    void dimAway(size_t first);
     void eventNotified(const std::string& path, JsonVariantConst body);
     std::string nodeRoot() const;
     void call(Bound& b, const std::string& arg);
@@ -388,12 +412,25 @@ private:
     JsonDocument listValue_;               // an element page's list
     JsonDocument elementSchema_;           // and its element's schema
     bool listEditable_ = false;
+    // An element's page of a list with ui.reorder: its place, moved.
+    bool listOrdered_ = false;
+    bool moving_ = false;
+    lv_obj_t* moveUp_ = nullptr;
+    lv_obj_t* moveDown_ = nullptr;
+    lv_obj_t* place_ = nullptr;
     SignInHandler onSignIn_;
+    SignOutHandler onSignOut_;
     lv_obj_t* signIn_ = nullptr;      // the header's sign-in button
     lv_obj_t* nodeButton_ = nullptr;  // and the node's menu
     Watch watch_;                     // conditions' values outside the page
     std::string stubPath_;            // a remote node's stub, watched for its online state
     bool offline_ = false;
+    std::vector<std::string> shown_;    // the remote nodes the open view shows
+    std::vector<std::string> away_;     // of those, the ones offline
+    std::vector<std::string> missing_;  // and those it was drawn without
+    lv_timer_t* stubTimer_ = nullptr;
+    bool redraw_ = false;    // one is back: drawn again when nothing is in hand
+    int32_t scrollTo_ = 0;   // where the page was
     // Events (section 7.8): one subscription per node, for toasts.
     std::string eventsPath_;
     std::vector<EventInfo> eventInfo_;
@@ -406,6 +443,7 @@ private:
     void initStyles();
     bool styled_ = false;
     lv_style_t rowStyle_, columnStyle_, listRowStyle_, summaryStyle_, growStyle_;
+    lv_style_t neutralStyle_, dangerStyle_, quietStyle_, warningStyle_, helpStyle_;
 };
 
 }  // namespace tesserui

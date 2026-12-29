@@ -119,6 +119,17 @@ struct LvglUi::Widgets::Readout {
             if (item.options[i].value == s) t = item.options[i].label;
         }
         ui.setLabel(b.value, t.c_str());
+        // A string can be long (a message, a warning): it takes the line
+        // under its label then, and wraps.
+        if (item.schemaType == NodeType::String) {
+            int32_t avail = lv_display_get_horizontal_resolution(ui.display_) - 2 * ui.m_.pad - 2 * ui.m_.cardPad - 12;
+            bool warning = item.style == "warning";
+            if (warning) avail -= 18;  // its box's
+            if (warning || !item.icon.empty()) avail -= kIconRoom;
+            bool under = textWidth(t, ui.font_) > avail - textWidth(item.label, ui.font_);
+            lv_obj_set_flex_flow(b.beside, under ? LV_FLEX_FLOW_ROW_WRAP : LV_FLEX_FLOW_ROW);
+            lv_obj_set_width(b.value, under ? LV_PCT(100) : LV_SIZE_CONTENT);
+        }
         return true;
     }
 

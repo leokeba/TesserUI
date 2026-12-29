@@ -236,6 +236,15 @@ void LvglUi::clearPage() {
     listValue_.clear();
     elementSchema_.clear();
     listEditable_ = false;
+    listOrdered_ = false;
+    moving_ = false;
+    shown_.clear();
+    away_.clear();
+    missing_.clear();
+    redraw_ = false;
+    if (stubTimer_) lv_timer_delete(stubTimer_);
+    stubTimer_ = nullptr;
+    drawTitle();
 }
 
 // The buttons go: one held, or whose release is to be sent again, is released
@@ -247,7 +256,7 @@ void LvglUi::endHolds() {
         if (b->release) lv_timer_delete(b->release);
         b->hold = nullptr;
         b->release = nullptr;
-        if (!offline_) client_.set(b->item->path, "false", [](Status, JsonVariantConst) {});
+        if (!offlineAt(b->item->path)) client_.set(b->item->path, "false", [](Status, JsonVariantConst) {});
     }
 }
 
@@ -261,6 +270,7 @@ void LvglUi::clearContent() {
     folds_.clear();
     cut_ = false;
     logs_.clear();
+    moveUp_ = moveDown_ = place_ = nullptr;
 }
 
 void LvglUi::drawMenu(const std::vector<model::MenuEntry>& menu, const std::string& home, const std::string& root) {
@@ -275,6 +285,7 @@ void LvglUi::drawMenu(const std::vector<model::MenuEntry>& menu, const std::stri
         lv_obj_set_style_bg_color(b, lv_color_hex(sub ? 0x24272b : 0x2c3036), 0);
         lv_obj_set_style_bg_color(b, lv_color_hex(0x3b4048), LV_STATE_PRESSED);
         lv_obj_set_style_shadow_width(b, 0, 0);
+        if (!e.icon.empty()) icon(b, e.icon);
         label(b, e.label, true);
         if (e.remote) dot(b, e.online);
         lv_obj_t* chevron = lv_label_create(b);
@@ -498,6 +509,9 @@ void LvglUi::showPage() {
             }
             elementSchema_.set(items);
             listEditable_ = reply["writable"].as<bool>() && !reply["fixed"].as<bool>();
+            // An indexed list doesn't move: its rows' fields nobody can write
+            // would stay behind.
+            listOrdered_ = reply["writable"].as<bool>() && reply["ui"]["reorder"].as<bool>() && (r.scalar || !r.keyField.empty());
             if (r.scalar) {
                 // An array's element: one value, of the items' type.
                 JsonDocument column;
@@ -506,6 +520,7 @@ void LvglUi::showPage() {
                 column["writable"] = reply["writable"].as<bool>();
                 page_ = model::Page();
                 page_.path = r.path;
+                page_.described = column["description"].is<const char*>();
                 Item card;
                 card.kind = ItemKind::Section;
                 card.schemaType = NodeType::Object;
@@ -513,6 +528,7 @@ void LvglUi::showPage() {
                 card.level = 1;
                 Item value = model::buildLeaf("value", r.path, column.as<JsonObjectConst>(), r.list, root, r.above);
                 value.label = "Value";
+                value.described = false;  // the page's
                 card.items.push_back(std::move(value));
                 page_.cards.push_back(std::move(card));
             } else {
@@ -542,6 +558,7 @@ void LvglUi::showPage() {
 
 // The page's cards, once built, then its values.
 void LvglUi::drawPage() {
+    drawTitle();
     for (const Item& a : page_.actions) action(content_, a);
     for (const Item& c : page_.cards) {
         if (c.hidden) continue;
@@ -554,6 +571,7 @@ void LvglUi::drawPage() {
         b.section = true;
         if (folds_.size() == folds) section(body, c);  // else when it is opened
     }
+    if (listOrdered_) moveFooter();
     if (!route_.back().list.empty() && listEditable_) removeFooter();
     if (page_.cards.empty() && page_.actions.empty()) message("Nothing to show here.", false);
     focus_.first();
@@ -561,6 +579,12 @@ void LvglUi::drawPage() {
     filled(0);
     watchOutside();
     watchNode();
+    if (view_ && nodeRoot() == root_) watchNodes();
+    if (scrollTo_ && view_) {
+        lv_obj_update_layout(content_);
+        lv_obj_scroll_to_y(content_, scrollTo_, LV_ANIM_OFF);
+    }
+    scrollTo_ = 0;
 }
 
 // A view (section 8): its description, then the schema of each part, one at
@@ -611,6 +635,7 @@ void LvglUi::nextPart() {
         bool each = part.kind == model::ViewPart::Kind::Each;
         schema(part.path, each ? 1 : 3, [this, each](Status s, JsonVariantConst body) {
             JsonObjectConst sch = s == Status::Ok ? body.as<JsonObjectConst>() : JsonObjectConst();
+            if (s != Status::Ok) missing_.push_back(rootOf(view_->parts[viewAt_].path));
             if (each) {
                 model::expandEach(*view_, viewAt_, sch, remotes_);
             } else {

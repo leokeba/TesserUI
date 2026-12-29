@@ -2731,3 +2731,349 @@ TEST(lcd_node_menu_narrow) {
     r.tap("Signed in: user");
     CHECK(r.screen.control("Password") != nullptr);
 }
+
+namespace {
+
+struct Rank {
+    char name[12] = "";
+    int weight = 0;
+};
+void describe(tesser::Object& o, Rank& r) {
+    o.value("name", r.name).doc("What it is called.");
+    o.value("weight", r.weight);
+}
+
+// Icons, styles, descriptions, and lists whose order means something.
+struct LooksRig {
+    tesser::Api api;
+    bool on = false;
+    int level = 3, go = 0, busyWrites = 0;
+    int speed = 5;
+    std::string notice = "No admin account";
+    std::vector<Rank> ranks{{"alpha", 1}, {"beta", 2}, {"gamma", 3}};
+    int gains[3] = {10, 20, 30};
+    lcd::Screen screen;
+    tesser::LocalClient client{api};
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [this] {
+        api.poll(lv_tick_get());
+        ui.loop();
+    };
+    explicit LooksRig(int32_t w = 320, int32_t h = 480) : screen(w, h) {
+        auto& p = api.object("page").label("Page").doc("What this page is for.").ui("icon", "bulb");
+        p.value("on", on).label("On").doc("Turns it on.").ui("icon", "power");
+        p.value("level", level).label("Level");
+        p.value("notice", notice).label("Notice").readOnly().ui("style", "warning");
+        p.value("odd", level).label("Odd").ui("icon", "no-such-icon");
+        api.object("long").value("on", on).label("On").doc(
+            "How the driver holds its position once it has arrived: with the current it runs with, or a lower one, which "
+            "keeps the motor cool. A motor that carries a load needs enough to hold it. The change is taken at the next "
+            "move, and the driver measures its coils again before it.");
+        p.action("plain", [this] { go++; }).label("Plain");
+        p.action("start", [this] { go++; }).label("Start").ui("style", "primary").ui("icon", "play");
+        p.action("wipe", [this] { go++; }).label("Wipe").ui("style", "danger");
+        p.action("skip", [this] { go++; }).label("Skip").ui("style", "quiet");
+        p.object("sub").label("Sub").doc("A card's own words.").value("speed", speed).label("Speed");
+        p.object("fold").label("Fold").doc("Behind a heading.").ui("collapsed").value("speed", speed).label("Slow");
+        auto& l = api.object("lists").label("Lists");
+        l.list("ranks", ranks).key("name").label("Ranks").ui("reorder");
+        l.array("gains", gains).label("Gains").doc("One for each stage.").ui("reorder");
+        l.list("still", ranks).label("Still").ui("reorder");  // indexed: it doesn't move
+        ui.begin("/");
+        screen.run(300, each);
+    }
+    void open(const char* path) {
+        ui.open(path);
+        screen.run(400, each);
+    }
+    void tap(const char* text) {
+        lv_obj_t* l = screen.label(text);
+        CHECK(l != nullptr);
+        if (!l) printf("  no label \"%s\"\n", text);
+        if (l) screen.tap(l, each);
+        screen.run(400, each);
+    }
+    // The buttons beside the place of an element in its list.
+    lv_obj_t* mover(const char* place, bool down) {
+        lv_obj_t* l = screen.label(place);
+        CHECK(l != nullptr);
+        if (!l) printf("  no place \"%s\"\n", place);
+        return l ? lv_obj_get_child(lv_obj_get_parent(l), down ? 2 : 0) : nullptr;
+    }
+    std::string order() const {
+        std::string s;
+        for (const Rank& r : ranks) s += r.name[0];
+        return s;
+    }
+};
+
+// The icon beside a label: a label of one character of the icon font.
+std::string iconBy(lv_obj_t* label) {
+    if (!label || lv_obj_get_index(label) < 1) return "";
+    lv_obj_t* i = lv_obj_get_child(lv_obj_get_parent(label), lv_obj_get_index(label) - 1);
+    std::string t = lv_obj_check_type(i, &lv_label_class) ? lv_label_get_text(i) : "";
+    return t.size() == 3 && t[0] == '\xEE' ? t : "";
+}
+
+bool underlined(lv_obj_t* l) { return l && lv_obj_get_style_text_decor(l, LV_PART_MAIN) == LV_TEXT_DECOR_UNDERLINE; }
+
+}  // namespace
+
+TEST(lcd_icons) {
+    LooksRig r;
+    CHECK(!iconBy(r.screen.label("Page")).empty());   // a menu entry's
+    CHECK(iconBy(r.screen.label("Lists")).empty());
+    r.open("/page");
+    std::string power = iconBy(r.screen.label("On")), play = iconBy(r.screen.label("Start"));
+    CHECK(!power.empty() && !play.empty() && power != play);
+    CHECK(iconBy(r.screen.label("Odd")).empty());  // a name nobody knows
+    CHECK(!iconBy(r.screen.label("Notice")).empty());  // an alert, unless it has its own
+    // The glyph is drawn: its font has it.
+    lv_obj_t* on = r.screen.label("On");
+    lv_obj_t* icon = on ? lv_obj_get_child(lv_obj_get_parent(on), 0) : nullptr;
+    CHECK(icon && lv_obj_get_width(icon) == 16 && lv_obj_get_height(icon) == 16);
+}
+
+TEST(lcd_button_styles) {
+    LooksRig r;
+    r.open("/page");
+    auto of = [&](const char* t) {
+        lv_obj_t* l = r.screen.label(t);
+        return l ? lv_obj_get_parent(l) : nullptr;
+    };
+    lv_obj_t *plain = of("Plain"), *start = of("Start"), *wipe = of("Wipe"), *skip = of("Skip");
+    CHECK(plain && start && wipe && skip);
+    if (!plain || !start || !wipe || !skip) return;
+    auto color = [](lv_obj_t* o) { return lv_obj_get_style_bg_color(o, LV_PART_MAIN); };
+    CHECK(lv_color_eq(color(start), lv_palette_main(LV_PALETTE_BLUE)));
+    CHECK(lv_color_eq(color(wipe), lv_palette_main(LV_PALETTE_RED)));
+    CHECK(!lv_color_eq(color(plain), color(start)) && !lv_color_eq(color(plain), color(wipe)));
+    CHECK_EQ(static_cast<int>(lv_obj_get_style_bg_opa(skip, LV_PART_MAIN)), 0);
+    CHECK_EQ(static_cast<int>(lv_obj_get_style_bg_opa(plain, LV_PART_MAIN)), 255);
+    r.tap("Skip");
+    CHECK_EQ(r.go, 1);
+}
+
+TEST(lcd_warning_stands_out) {
+    LooksRig r;
+    r.open("/page");
+    lv_obj_t* n = r.screen.label("Notice");
+    CHECK(n && r.screen.label("No admin account"));
+    if (!n) return;
+    lv_obj_t* box = lv_obj_get_parent(n);
+    CHECK(lv_color_eq(lv_obj_get_style_bg_color(box, LV_PART_MAIN), lv_palette_main(LV_PALETTE_AMBER)));
+    CHECK(lv_obj_get_style_bg_opa(box, LV_PART_MAIN) > 0);
+    // A long one goes under its label, inside its box.
+    r.notice = "Nobody can sign in as an administrator before one is created here.";
+    r.ui.back();
+    r.screen.run(300, r.each);
+    r.open("/page");
+    lv_obj_t* v = r.screen.label(r.notice.c_str());
+    lv_obj_t* l = r.screen.label("Notice");
+    CHECK(v && l && lv_obj_get_parent(v) != nullptr);
+    if (v && l) {
+        lv_area_t a, b;
+        lv_obj_get_coords(v, &a);
+        lv_obj_get_coords(l, &b);
+        if (getenv("LCD_SHOT")) r.screen.png(getenv("LCD_SHOT"));
+        CHECK(a.x2 <= 320 && lv_obj_get_height(v) > 20);
+    }
+}
+
+// A label with a description is underlined, and tells it when tapped.
+TEST(lcd_descriptions) {
+    LooksRig r;
+    r.open("/page");
+    CHECK(underlined(r.screen.label("On")));
+    CHECK(!underlined(r.screen.label("Level")));
+    r.tap("On");
+    CHECK(r.screen.label("Turns it on.") != nullptr);
+    CHECK(!r.on);
+    r.tap("Close");
+    CHECK(r.screen.label("Turns it on.") == nullptr);
+    r.tap("Level");
+    CHECK(r.screen.label("Close") == nullptr);
+    r.tap("Page");  // the title's
+    CHECK(r.screen.label("What this page is for.") != nullptr);
+    r.ui.escape();
+    r.screen.run(100, r.each);
+    CHECK_EQ(r.ui.current(), "/page");
+    r.tap("Sub");
+    CHECK(r.screen.label("A card's own words.") != nullptr);
+    r.tap("Close");
+    // A heading that opens and closes has a line for its own.
+    r.tap(LV_SYMBOL_RIGHT " Fold");
+    r.tap("About");
+    CHECK(r.screen.label("Behind a heading.") != nullptr);
+    r.tap("Close");
+    // The next page's title has nothing to tell.
+    r.open("/lists");
+    CHECK(!underlined(r.screen.label("Lists")));
+    r.tap("Gains");  // a list's card
+    CHECK(r.screen.label("One for each stage.") != nullptr);
+    r.tap("Close");
+    // An element's: from its list's schema.
+    r.tap("beta");
+    CHECK(underlined(r.screen.label("Name")));
+    r.tap("Name");
+    CHECK(r.screen.label("What it is called.") != nullptr);
+}
+
+// A long one scrolls above its button, which stays on the screen.
+TEST(lcd_long_description) {
+    for (int32_t w : {135, 240, 320}) {
+        LooksRig r(w, w == 135 ? 240 : w == 240 ? 135 : 240);
+        r.open("/long");
+        r.tap("On");
+        lv_obj_t* close = r.screen.label("Close");
+        CHECK(close != nullptr);
+        if (!close) return;
+        if (getenv("LCD_SHOT")) r.screen.png(std::string(getenv("LCD_SHOT")) + std::to_string(w) + ".png");
+        lv_area_t a;
+        lv_obj_get_coords(lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(close))), &a);  // the box
+        CHECK(a.x1 >= 0 && a.x2 < w && a.y1 >= 0 && a.y2 < lv_display_get_vertical_resolution(r.screen.display()));
+        r.tap("Close");
+        CHECK(r.screen.label("Close") == nullptr);
+    }
+}
+
+TEST(lcd_list_reorder_keyed) {
+    LooksRig r;
+    r.open("/lists");
+    r.tap("beta");
+    lv_obj_t* up = r.mover("2 of 3", false);
+    if (!up) return;
+    if (getenv("LCD_SHOT")) r.screen.png(getenv("LCD_SHOT"));
+    r.screen.tap(up, r.each);
+    r.screen.run(500, r.each);
+    CHECK_EQ(r.order(), "bag");
+    CHECK_EQ(r.ranks[0].weight, 2);  // the element moved whole
+    up = r.mover("1 of 3", false);
+    CHECK(up && lv_obj_has_state(up, LV_STATE_DISABLED));
+    CHECK_EQ(r.ui.current(), "/lists/ranks/beta");
+    for (const char* at : {"1 of 3", "2 of 3"}) {
+        if (lv_obj_t* down = r.mover(at, true)) r.screen.tap(down, r.each);
+        r.screen.run(500, r.each);
+    }
+    CHECK_EQ(r.order(), "agb");
+    lv_obj_t* down = r.mover("3 of 3", true);
+    CHECK(down && lv_obj_has_state(down, LV_STATE_DISABLED));
+    // Moved by another client: its place follows.
+    tesser::LocalClient other(r.api);
+    other.set("/lists/ranks", R"([{"name":"beta"},{"name":"alpha"},{"name":"gamma"}])");
+    other.process();
+    r.screen.run(500, r.each);
+    CHECK(r.screen.label("1 of 3") != nullptr);
+}
+
+TEST(lcd_list_reorder_array) {
+    LooksRig r;
+    r.open("/lists/gains/1");
+    r.ui.back();
+    r.screen.run(300, r.each);
+    r.open("/lists");
+    r.tap("20");
+    lv_obj_t* down = r.mover("2 of 3", true);
+    if (!down) return;
+    r.screen.tap(down, r.each);
+    r.screen.run(500, r.each);
+    CHECK_EQ(r.gains[1], 30);
+    CHECK_EQ(r.gains[2], 20);
+    CHECK_EQ(r.ui.current(), "/lists/gains/2");  // the page followed its value
+    CHECK(r.screen.label("Lists 3") != nullptr);
+    CHECK(r.screen.label("3 of 3") != nullptr);
+    lv_obj_t* f = r.screen.control("Value");
+    CHECK(f != nullptr);
+    // What is edited now is the moved one.
+    lv_obj_t* minus = f ? r.screen.label(LV_SYMBOL_MINUS) : nullptr;
+    if (minus) r.screen.tap(minus, r.each);
+    r.screen.run(400, r.each);
+    CHECK(minus && r.gains[2] == 19 && r.gains[1] == 30);
+}
+
+TEST(lcd_indexed_list_keeps_its_order) {
+    LooksRig r;
+    r.open("/lists/still");
+    r.tap("beta");
+    CHECK(r.screen.label("Name") != nullptr);
+    CHECK(r.screen.label("2 of 3") == nullptr);
+}
+
+// Signing out, when the application can: asked first, then the level again.
+TEST(lcd_sign_out) {
+    SecureRig r;
+    std::string out;
+    r.ui.onSignOut([&](const std::string& node, const std::string&) {
+        out = node;
+        r.client.setAccess(tesser::Access::Public);
+    });
+    r.open("/settings");
+    auto tap = [&](const char* t) {
+        lv_obj_t* l = r.screen.label(t);
+        CHECK(l != nullptr);
+        if (l) r.screen.tap(l, r.each);
+        r.screen.run(500, r.each);
+    };
+    tap("user");
+    CHECK(r.screen.label("Sign out?") != nullptr);
+    tap("Cancel");
+    CHECK_EQ(out, "");
+    CHECK(r.screen.label("user") != nullptr);
+    tap("user");
+    tap("OK");
+    CHECK_EQ(out, "/");
+    CHECK(r.screen.label("Sign in") != nullptr);
+    CHECK_EQ(r.ui.current(), "/settings");
+    tap("Sign in");  // the login again
+    CHECK(r.screen.control("Password") != nullptr);
+}
+
+// A view of several nodes: one goes offline and comes back.
+TEST(lcd_view_follows_its_nodes) {
+    Gateway g;
+    g.tap("Overview");
+    lv_obj_t* sw = g.screen.control("porch-lamp");
+    lv_obj_t* temperature = g.screen.label("Temperature");
+    CHECK(sw && temperature);
+    if (!sw || !temperature) return;
+    auto opa = [](lv_obj_t* o) { return static_cast<int>(lv_obj_get_style_opa(lv_obj_get_parent(o), LV_PART_MAIN)); };
+    CHECK_EQ(opa(sw), 255);
+    g.demo.hear("porch-lamp", false);
+    g.screen.run(1500, g.each);
+    CHECK(lv_obj_has_state(sw, LV_STATE_DISABLED));
+    CHECK(opa(sw) < 200);
+    lv_obj_scroll_to_view_recursive(sw, LV_ANIM_OFF);
+    if (getenv("LCD_SHOT")) g.screen.png(getenv("LCD_SHOT"));
+    CHECK_EQ(opa(temperature), 255);  // this node's stay
+    CHECK(g.screen.label("porch-lamp is offline") != nullptr);
+    g.demo.hear("porch-lamp", true);
+    g.screen.run(1500, g.each);
+    CHECK(g.screen.control("porch-lamp") == sw);  // the same row
+    CHECK(!lv_obj_has_state(sw, LV_STATE_DISABLED));
+    CHECK_EQ(opa(sw), 255);
+    bool was = g.demo.porch.on;
+    lv_obj_scroll_to_view_recursive(sw, LV_ANIM_OFF);
+    g.screen.tap(sw, g.each);
+    g.screen.run(400, g.each);
+    CHECK_EQ(g.demo.porch.on, !was);
+}
+
+// One that was off when the view was drawn: drawn again, where it was.
+TEST(lcd_view_draws_a_node_that_comes_back) {
+    Gateway g;
+    g.demo.hear("porch-lamp", false);
+    g.screen.run(1500, g.each);
+    g.tap("Overview");
+    g.screen.run(1500, g.each);
+    lv_obj_t* gone = g.screen.label("porch-lamp: unavailable");
+    lv_obj_t* sw = g.screen.control("porch-lamp");
+    CHECK(gone != nullptr || (sw && lv_obj_has_state(sw, LV_STATE_DISABLED)));
+    lv_obj_t* content = lv_obj_get_child(lv_screen_active(), 1);  // under the header
+    lv_obj_scroll_to_y(content, 60, LV_ANIM_OFF);
+    g.demo.hear("porch-lamp", true);
+    g.screen.run(3000, g.each);
+    CHECK(g.screen.label("porch-lamp: unavailable") == nullptr);
+    sw = g.screen.control("porch-lamp");
+    CHECK(sw && !lv_obj_has_state(sw, LV_STATE_DISABLED));
+    CHECK_EQ(lv_obj_get_scroll_y(content), 60);
+}

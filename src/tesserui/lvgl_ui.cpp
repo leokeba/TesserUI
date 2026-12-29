@@ -97,6 +97,7 @@ LvglUi::LvglUi(tesser::ApiClient& client, lv_display_t* display)
     access_.onChange([this, alive] {
         if (alive.expired()) return;
         updateHeader();
+        showPlace();
         for (auto& b : bound_) conditions(*b);
     });
 }
@@ -111,10 +112,12 @@ LvglUi::~LvglUi() {
     if (pollTimer_) lv_timer_delete(pollTimer_);
     if (menuTimer_) lv_timer_delete(menuTimer_);
     if (viewTimer_) lv_timer_delete(viewTimer_);
+    if (stubTimer_) lv_timer_delete(stubTimer_);
     endHolds();
     if (screen_) lv_obj_clean(screen_);
     if (styled_) {
-        for (lv_style_t* st : {&rowStyle_, &columnStyle_, &listRowStyle_, &summaryStyle_, &growStyle_}) {
+        for (lv_style_t* st : {&rowStyle_, &columnStyle_, &listRowStyle_, &summaryStyle_, &growStyle_, &neutralStyle_, &dangerStyle_, &quietStyle_,
+                               &warningStyle_, &helpStyle_}) {
             lv_style_reset(st);
         }
     }
@@ -128,6 +131,15 @@ void LvglUi::loop() {
             b->dirty = false;
             std::string json = controlJson(*b);
             if (!json.empty() && json != b->sent) commit(*b, json);
+        }
+    }
+    if (redraw_ && !typing_ && !question_.open()) {
+        bool edited = false;
+        for (auto& b : bound_) edited = edited || b->edited || b->hold;
+        if (!edited) {
+            redraw_ = false;
+            scrollTo_ = lv_obj_get_scroll_y(content_);
+            requestShow();
         }
     }
     chartsMove(now);

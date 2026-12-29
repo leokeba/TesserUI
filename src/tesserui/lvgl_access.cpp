@@ -169,13 +169,10 @@ void LvglUi::showActions(size_t next) {
     page_.path = nodeRoot();
     page_.hasKeys = true;
     if (a && !a->login.empty() && narrow()) {
-        lv_obj_t* b = lv_button_create(content_);
-        lv_obj_set_width(b, LV_PCT(100));
-        lv_obj_t* l = lv_label_create(b);
         const char* level = levelShown(*a);
-        setLabel(l, level ? std::string("Signed in: ") + level : std::string("Sign in"));
-        lv_obj_center(l);
-        lv_obj_add_event_cb(b, [](lv_event_t* e) { static_cast<LvglUi*>(lv_event_get_user_data(e))->openSignIn(); }, LV_EVENT_CLICKED, this);
+        lv_obj_t* b = button(content_, level ? std::string("Signed in: ") + level : std::string("Sign in"), "", "lock");
+        lv_obj_set_width(b, LV_PCT(100));
+        lv_obj_add_event_cb(b, [](lv_event_t* e) { static_cast<LvglUi*>(lv_event_get_user_data(e))->accountTapped(); }, LV_EVENT_CLICKED, this);
         focusable(b);
     } else if (page_.actions.empty()) {
         message("Nothing to show here.", false);
@@ -186,6 +183,29 @@ void LvglUi::showActions(size_t next) {
     syncAll();
     watchOutside();
     watchNode();
+}
+
+// Signed in, with a way out (onSignOut): signs out, after asking. Else the
+// login.
+void LvglUi::accountTapped() {
+    const lcd::NodeAccess::Node* a = access_.find(nodeRoot());
+    if (!a) return;
+    if (!onSignOut_ || !levelShown(*a)) {
+        openSignIn();
+        return;
+    }
+    ask("Sign out?", [this, root = nodeRoot()] {
+        lcd::NodeAccess::Node* n = access_.find(root);
+        if (!n) return;
+        onSignOut_(root, n->device);
+        toast("Signed out", model::Toast::Ok);
+        n->level = model::Access::None;
+        // As after signing in: what the node shows depends on the level.
+        access_.askLevel(root);
+        if (!route_.empty() && route_.back().actions) route_.pop_back();
+        if (root == root_) refreshMenu();
+        requestShow();
+    });
 }
 
 // The login action's fields and its button (TesserKIT hides it), as a page.

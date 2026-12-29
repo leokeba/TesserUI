@@ -101,7 +101,7 @@ private:
     uint32_t until_ = 0;
 };
 
-// A question (ui.confirm) with Cancel and OK, one at a time.
+// A question (ui.confirm) with Cancel and OK, or a text to read, one at a time.
 class Question {
 public:
     explicit Question(Focus& focus) : focus_(focus) {}
@@ -111,6 +111,8 @@ public:
 
     // `no`, if it matters, runs on Cancel. Ignored while one is open.
     void ask(const std::string& text, const lv_font_t* font, std::function<void()> yes, std::function<void()> no);
+    // Something to read, with a Close button.
+    void tell(const std::string& text, const lv_font_t* font);
     bool open() const { return box_ != nullptr; }
     void answer(bool ok);
     // Closed without an answer: what it was about is gone.
@@ -118,6 +120,7 @@ public:
 
 private:
     static void onAnswer(lv_event_t* e);
+    void show(const std::string& text, const lv_font_t* font, const char* no, const char* yes);
 
     Focus& focus_;
     lv_obj_t* box_ = nullptr;

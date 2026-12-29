@@ -155,6 +155,7 @@ struct Item {
     std::string path;
     std::string label;
     Str icon;
+    bool described = false;  // it has a description, read from the schema when asked for
     bool advanced = false;
     bool hidden = false;
     // The level changing it takes when above public: its own and its
@@ -236,6 +237,7 @@ struct Item {
 struct Page {
     std::string path;
     std::string label;
+    bool described = false;
     std::vector<Item> cards;    // sections, level 1
     std::vector<Item> actions;  // buttons directly under the page
     // Subscription (section 7.3): `keys` when some children are left out.

@@ -57,6 +57,7 @@ void LvglUi::chrome() {
 
     title_ = lv_label_create(header_);
     lv_obj_set_flex_grow(title_, 1);
+    lv_obj_add_event_cb(title_, onChrome, LV_EVENT_CLICKED, this);
     lv_label_set_long_mode(title_, LV_LABEL_LONG_MODE_DOTS);
 #if LV_FONT_MONTSERRAT_16
     if (!m_.compact) lv_obj_set_style_text_font(title_, &lv_font_montserrat_16, 0);
@@ -138,6 +139,26 @@ void LvglUi::initStyles() {
     lv_style_set_max_width(&summaryStyle_, LV_PCT(55));
     lv_style_init(&growStyle_);
     lv_style_set_flex_grow(&growStyle_, 1);
+    // Buttons (ui.style); a primary one is the theme's.
+    lv_style_init(&neutralStyle_);
+    lv_style_set_bg_color(&neutralStyle_, lv_color_hex(0x454b54));
+    lv_style_init(&dangerStyle_);
+    lv_style_set_bg_color(&dangerStyle_, lv_palette_main(LV_PALETTE_RED));
+    lv_style_init(&quietStyle_);
+    lv_style_set_bg_opa(&quietStyle_, LV_OPA_TRANSP);
+    lv_style_set_shadow_width(&quietStyle_, 0);
+    // A label with a description to read.
+    lv_style_init(&helpStyle_);
+    lv_style_set_text_decor(&helpStyle_, LV_TEXT_DECOR_UNDERLINE);
+    // A read-only value to notice (ui.style "warning").
+    lv_style_init(&warningStyle_);
+    lv_style_set_bg_color(&warningStyle_, lv_palette_main(LV_PALETTE_AMBER));
+    lv_style_set_bg_opa(&warningStyle_, LV_OPA_20);
+    lv_style_set_border_color(&warningStyle_, lv_palette_main(LV_PALETTE_AMBER));
+    lv_style_set_border_width(&warningStyle_, 1);
+    lv_style_set_radius(&warningStyle_, 6);
+    lv_style_set_pad_hor(&warningStyle_, m_.compact ? 4 : 8);
+    lv_style_set_pad_ver(&warningStyle_, m_.compact ? 2 : 4);
 }
 
 void LvglUi::escape() {
@@ -165,7 +186,9 @@ void LvglUi::onChrome(lv_event_t* e) {
     } else if (target == ui->retry_) {
         ui->requestShow();
     } else if (target == ui->signIn_) {
-        ui->openSignIn();
+        ui->accountTapped();
+    } else if (target == ui->title_) {
+        ui->describe(ui->page_.path);
     } else if (target == ui->nodeButton_) {
         ui->openActions();
     }
@@ -176,6 +199,13 @@ void LvglUi::setTitle(const std::string& title) {
     bool canGoBack = !route_.empty() && (menuShown_ || route_.size() > 1);
     focus_.header(backButton_, canGoBack);
     lv_obj_set_hidden(backButton_, !canGoBack);
+}
+
+// The title, once its page is built: tapped, it tells what the page is.
+void LvglUi::drawTitle() {
+    lv_obj_remove_style(title_, &helpStyle_, 0);
+    if (page_.described) lv_obj_add_style(title_, &helpStyle_, 0);
+    lv_obj_set_clickable(title_, page_.described);
 }
 
 void LvglUi::message(const char* textToShow, bool retry) {

@@ -52,6 +52,7 @@ void write(JsonObject o, const Item& i) {
     o["label"] = i.label;
     o["advanced"] = i.advanced;
     o["hidden"] = i.hidden;
+    if (i.described) o["described"] = true;
     if (!i.icon.empty()) o["icon"] = i.icon;
     if (i.access != Access::None) o["access"] = toString(i.access);
     conditions(o, "visibleWhen", i.visibleWhen);
@@ -137,6 +138,7 @@ void write(JsonObject o, const Item& i) {
 void write(JsonObject o, const Page& p) {
     o["path"] = p.path;
     o["label"] = p.label;
+    if (p.described) o["described"] = true;
     JsonArray cards = o["cards"].to<JsonArray>();
     for (const Item& c : p.cards) write(cards.add<JsonObject>(), c);
     JsonArray actions = o["actions"].to<JsonArray>();
@@ -160,17 +162,21 @@ void write(JsonArray a, const std::vector<MenuEntry>& entries) {
     }
 }
 
-// Fields of the web model this one doesn't keep: help text (hidden on small
-// screens, section 4), widgets it doesn't draw yet, access levels, and an
+// Fields of the web model this one doesn't keep: widgets it doesn't draw yet, access levels, and an
 // object argument's field default (the web starts its form from it), later
 // here.
-const char* const kDropped[] = {"description", "script", "readable", "contentType", "lines", "schemaHash", "files",
+const char* const kDropped[] = {"script", "readable", "contentType", "lines", "schemaHash", "files",
                                 "default"};
 
 void project(JsonVariant v) {
     if (v.is<JsonObject>()) {
         JsonObject o = v.as<JsonObject>();
         for (const char* k : kDropped) o.remove(k);
+        // Help text is read when asked for: only that there is some.
+        if (o["description"].is<const char*>()) {
+            o.remove("description");
+            o["described"] = true;
+        }
         // A page's or a section's number of web columns (section 6.2); a
         // list's columns are its fields, compared.
         if (o["columns"].is<double>()) o.remove("columns");
