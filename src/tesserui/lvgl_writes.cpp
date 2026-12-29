@@ -17,6 +17,14 @@ void LvglUi::commit(Bound& b, const std::string& json) {
     if (b.draft) {
         b.edited = true;
         b.dirty = false;
+        if (route_.back().fresh) {
+            // A new element's draft is the page's values: its conditions
+            // follow them.
+            JsonDocument v;
+            deserializeJson(v, json);
+            setValueAt(b.item->path, v.as<JsonVariantConst>());
+            for (auto& other : bound_) conditions(*other);
+        }
         draftChanged(b.draft - 1);
         return;
     }

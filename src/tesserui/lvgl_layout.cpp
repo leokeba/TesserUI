@@ -146,7 +146,7 @@ void LvglUi::section(lv_obj_t* body, const Item& c) {
 
 void LvglUi::items(lv_obj_t* parent, const std::vector<Item>& list) {
     for (const Item& item : list) {
-        if (item.hidden || &item == skip_) continue;
+        if (!isShown(item) || &item == skip_) continue;
         if (!roomFor(parent)) return;
         switch (item.kind) {
             case ItemKind::Leaf:

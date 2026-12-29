@@ -114,7 +114,7 @@ const char* toString(Toast t);
 // One leaf, section or link: what section 10.2 calls a widget descriptor.
 // Fields that don't apply to its kind stay at their defaults.
 // A string most items leave empty: 4 bytes then on a microcontroller, where a
-// std::string takes 24. An Item has 17 of them,
+// std::string takes 24. An Item has 20 of them,
 // and a page up to a hundred Items.
 class Str {
 public:
@@ -192,6 +192,7 @@ struct Item {
     bool secret = false;
     bool deferred = false;
     bool submit = false;
+    Str suggests;  // actions: the sibling list they suggest elements for, which draws them
     bool hasField = false;  // typed actions: the argument's input
     Widget field = Widget::Readout;
     uint32_t keepalive = 0;
@@ -206,6 +207,9 @@ struct Item {
     bool hasColumns = false;
     std::vector<Item> columns;  // the element's leaves, paths relative to it
     Str key;            // keyed lists: the field naming each element
+    Str suggest;        // ui.suggest: the action whose reply's rows suggest elements
+    Str suggestLabel;   // and its label
+    bool elementForm = false;   // its elements are forms (ui.form on items): added through a draft
     uint32_t maxSize = 0;       // 0: none given
     bool fixed = false;         // arrays of a fixed length
     bool reorder = false;

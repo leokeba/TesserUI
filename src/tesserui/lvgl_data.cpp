@@ -250,7 +250,7 @@ void LvglUi::onNotification(JsonObjectConst envelope) {
         followBounds();
         for (auto& b : bound_) conditions(*b);
     }
-    if (!hasValues_) return;
+    if (!hasValues_ || (!route_.empty() && route_.back().fresh)) return;  // a draft's are its own
     if (envelope["overflow"].as<bool>()) {
         // Notifications were lost: read the page again.
         poll();

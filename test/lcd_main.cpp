@@ -2,7 +2,7 @@
 // LocalClient as firmware would its own.
 //
 //   ./tesserui_lcd [demo|motors]              a 320x240 window (SDL2), live values
-//   ./tesserui_lcd [demo|motors] --shots DIR [--width N] [--height N] [--encoder] [path...]
+//   ./tesserui_lcd [demo|motors] --shots DIR [--width N] [--height N] [--encoder] [--tap LABEL]... [path...]
 //                                             screenshots: the menu, then each
 //                                             path's page (default: every entry)
 #include <stdio.h>
@@ -38,10 +38,12 @@ int main(int argc, char** argv) {
     int32_t width = 320;
     bool encoder = false;  // buttons instead of touch: the focus shows
     int32_t height = 240;  // taller screenshots show whole pages; 240x320 is portrait
-    std::vector<std::string> paths;
+    std::vector<std::string> paths, taps;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--shots") == 0 && i + 1 < argc) {
             shots = argv[++i];
+        } else if (strcmp(argv[i], "--tap") == 0 && i + 1 < argc) {
+            taps.push_back(argv[++i]);  // a label to tap once a page is open, a PNG after each
         } else if (strcmp(argv[i], "--encoder") == 0) {
             encoder = true;
         } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
@@ -108,6 +110,12 @@ int main(int argc, char** argv) {
             screen.run(400, each);
             if (p == "/system") screen.run(16000, each);  // the demo's log: a line every 3 s
             if (!screen.png(dir + "/" + shotName(p) + ".png")) failed++;
+            for (size_t i = 0; i < taps.size(); i++) {
+                lv_obj_t* l = screen.label(taps[i].c_str());
+                if (l) screen.tap(l, each);
+                screen.run(400, each);
+                if (!l || !screen.png(dir + "/" + shotName(p) + "-" + std::to_string(i + 1) + ".png")) failed++;
+            }
             ui.back();
             screen.run(100, each);
         }

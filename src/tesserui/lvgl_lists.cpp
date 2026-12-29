@@ -176,34 +176,56 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
         lv_obj_set_style_text_opa(more, LV_OPA_50, 0);
     }
     bool canAdd = item.editable && !item.fixed && (!item.maxSize || a.size() < item.maxSize);
-    if (!canAdd) return;
-    lv_obj_t* r = row(b.control, false);
-    lv_obj_set_style_pad_top(r, 4, 0);
-    auto rr = std::make_unique<RowRef>();
-    rr->ui = this;
-    rr->list = b.index;
-    rr->kind = RowRef::Add;
-    RowRef* add = rr.get();
-    b.rows.push_back(std::move(rr));
-    if (!item.key.empty()) {
-        // A keyed list's new element: its key first (section 4).
-        add->field = lv_textarea_create(r);
-        lv_textarea_set_one_line(add->field, true);
-        lv_obj_set_flex_grow(add->field, 1);
-        lv_obj_set_style_pad_ver(add->field, m_.fieldPad, 0);
-        std::string placeholder = "New " + model::humanize(item.key);
-        lv_textarea_set_placeholder_text(add->field, fit(placeholder).c_str());
-        for (lv_event_code_t code : {LV_EVENT_CLICKED, LV_EVENT_FOCUSED, LV_EVENT_READY, LV_EVENT_CANCEL}) {
-            lv_obj_add_event_cb(add->field, onRow, code, add);
+    lv_obj_t* r = nullptr;
+    auto button = [&](RowRef::Kind kind, const std::string& t) {
+        auto rr = std::make_unique<RowRef>();
+        rr->ui = this;
+        rr->list = b.index;
+        rr->kind = kind;
+        lv_obj_t* btn = lv_button_create(r);
+        lv_obj_t* l = lv_label_create(btn);
+        setLabel(l, t);
+        lv_obj_center(l);
+        lv_obj_add_event_cb(btn, onRow, LV_EVENT_CLICKED, rr.get());
+        b.rows.push_back(std::move(rr));
+        return btn;
+    };
+    auto line = [&] {
+        r = row(b.control, false);
+        lv_obj_set_style_pad_top(r, 4, 0);
+    };
+    // A keyed list's new element: its key first (section 4), unless it is
+    // added through a draft, which has the key among its fields.
+    bool named = !item.key.empty() && !item.elementForm;
+    if (canAdd) {
+        line();
+        lv_obj_t* field = nullptr;
+        if (named) {
+            field = lv_textarea_create(r);
+            lv_textarea_set_one_line(field, true);
+            lv_obj_set_flex_grow(field, 1);
+            lv_obj_set_style_pad_ver(field, m_.fieldPad, 0);
+            std::string placeholder = "New " + model::humanize(item.key);
+            lv_textarea_set_placeholder_text(field, fit(placeholder).c_str());
         }
+        lv_obj_t* plus = button(RowRef::Add, named ? LV_SYMBOL_PLUS : LV_SYMBOL_PLUS " Add");
+        if (!named) lv_obj_set_flex_grow(plus, 1);
+        RowRef* add = b.rows.back().get();
+        add->field = field;
+        for (lv_event_code_t code : {LV_EVENT_CLICKED, LV_EVENT_FOCUSED, LV_EVENT_READY, LV_EVENT_CANCEL}) {
+            if (field) lv_obj_add_event_cb(field, onRow, code, add);
+        }
+        focusable(plus);
     }
-    lv_obj_t* plus = lv_button_create(r);
-    if (item.key.empty()) lv_obj_set_width(plus, LV_PCT(100));
-    lv_obj_t* pl = lv_label_create(plus);
-    setLabel(pl, item.key.empty() ? LV_SYMBOL_PLUS " Add" : LV_SYMBOL_PLUS);
-    lv_obj_center(pl);
-    lv_obj_add_event_cb(plus, onRow, LV_EVENT_CLICKED, add);
-    focusable(plus);
+    if (!item.suggest.empty() && !item.fixed) {
+        // Beside Add; a full list's still open the elements it has.
+        if (!r || named) line();
+        std::string t = item.suggestLabel;
+        if (t.empty()) t = model::humanize(item.suggest.view().substr(item.suggest.view().rfind('/') + 1));
+        lv_obj_t* look = button(RowRef::Suggest, t);
+        lv_obj_set_flex_grow(look, 1);
+        focusable(look);
+    }
 }
 
 struct LvglUi::Widgets::List {
@@ -257,7 +279,31 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
             requestShow();
             return;
         }
+        case RowRef::Suggest: {
+            Route next = Route::to(item.path, rootOf(item.path));
+            next.list = item.path;
+            next.keyField = item.key;
+            next.suggest = item.suggest;
+            // The rows' name: the key, or the elements' first field.
+            next.id = !item.key.empty() ? std::string(item.key) : item.columns.empty() ? std::string() : item.columns[0].path;
+            next.above = item.access;
+            next.title = !item.suggestLabel.empty() ? std::string(item.suggestLabel) : item.label;
+            route_.push_back(std::move(next));
+            requestShow();
+            return;
+        }
         case RowRef::Add:
+            if (item.elementForm) {
+                Route next = Route::to(item.path + "/+", rootOf(item.path));
+                next.list = item.path;
+                next.keyField = item.key;
+                next.fresh = true;
+                next.above = item.access;
+                next.title = "Add";
+                route_.push_back(std::move(next));
+                requestShow();
+                return;
+            }
             if (target == r.field) {
                 if (code == LV_EVENT_FOCUSED) {
                     if (!focus_.editing(target) || typing_) return;

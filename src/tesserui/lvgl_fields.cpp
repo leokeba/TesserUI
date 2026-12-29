@@ -1,20 +1,13 @@
 // The widgets of everything but numbers (section 10.3): switches, lights,
 // readouts, choices, text, flags and colors.
 #include "tesserui/lvgl_internal.h"
+#include "tesserui/lvgl_timezones.h"
 
 #if __has_include(<lvgl.h>)
 
 namespace tesserui {
 
 namespace {
-
-std::string jsonString(std::string_view s) {
-    JsonDocument d;
-    d.set(s);
-    std::string out;
-    serializeJson(d, out);
-    return out;
-}
 
 // "#rrggbb", or 0xRRGGBB as an integer.
 void colorOf(JsonVariantConst v, uint8_t rgb[3]) {
@@ -28,6 +21,25 @@ void colorOf(JsonVariantConst v, uint8_t rgb[3]) {
     rgb[0] = static_cast<uint8_t>(c >> 16);
     rgb[1] = static_cast<uint8_t>(c >> 8);
     rgb[2] = static_cast<uint8_t>(c);
+}
+
+// A POSIX TZ string without its zones' names (CET or <+01>): offsets and
+// rules, what two strings for the same place have in common.
+std::string tzRules(const char* tz) {
+    std::string out;
+    while (*tz) {
+        if (*tz == '<') {
+            while (*tz && *tz != '>') tz++;
+            if (*tz) tz++;
+            continue;
+        }
+        size_t n = 0;
+        while (isalpha(static_cast<unsigned char>(tz[n]))) n++;
+        if (n == 0) n = 1;  // a digit, a sign
+        if (n < 3) out.append(tz, n);  // M3.5.0's letter is no name
+        tz += n;
+    }
+    return out;
 }
 
 }  // namespace
@@ -196,6 +208,40 @@ struct LvglUi::Widgets::Select {
     static int32_t width(const LvglUi& ui, const Item&) { return ui.m_.compact ? 110 : 140; }
 };
 
+// A POSIX TZ string chosen by its cities; one that isn't in the table is
+// shown as it is.
+struct LvglUi::Widgets::Timezone {
+    static lv_obj_t* draw(LvglUi& ui, Bound& b, lv_obj_t* parent) {
+        lv_obj_t* c = lv_dropdown_create(parent);
+        lv_dropdown_set_options_static(c, kTimezoneNames);
+        lv_obj_set_width(c, b.forAction ? LV_PCT(55) : LV_PCT(100));
+        lv_obj_set_style_max_height(lv_dropdown_get_list(c), lv_display_get_vertical_resolution(ui.display_) * 3 / 4, 0);
+        on(b, c, {LV_EVENT_VALUE_CHANGED});
+        return c;
+    }
+
+    static bool show(LvglUi& ui, Bound& b, JsonVariantConst v) {
+        std::string tz = tesserui::text(v), rules = tzRules(tz.c_str());
+        for (uint32_t i = 0; i < sizeof(kTimezones) / sizeof(kTimezones[0]); i++) {
+            if (tzRules(kTimezones[i]) != rules) continue;
+            lv_dropdown_set_selected(b.control, i);
+            lv_dropdown_set_text(b.control, nullptr);
+            return true;
+        }
+        b.dropdownText = tz.empty() ? "Not set" : ui.fit(tz);
+        lv_dropdown_set_text(b.control, b.dropdownText.c_str());
+        return true;
+    }
+
+    static std::string read(const Bound& b) { return jsonString(kTimezones[lv_dropdown_get_selected(b.control)]); }
+
+    // Chosen: its name, rather than the string there was.
+    static void event(LvglUi& ui, Bound& b, lv_event_code_t, lv_obj_t*) {
+        lv_dropdown_set_text(b.control, nullptr);
+        if (!b.forAction) ui.commit(b, read(b));
+    }
+};
+
 struct LvglUi::Widgets::Text {
     static lv_obj_t* make(LvglUi& ui, Bound& b, lv_obj_t* parent, bool many, bool secret) {
         const Item& item = *b.item;
@@ -281,7 +327,7 @@ struct LvglUi::Widgets::Flags {
     // Written together: with none read yet, one tapped would clear the others.
     static void event(LvglUi& ui, Bound& b, lv_event_code_t, lv_obj_t* target) {
         if (b.forAction) return;
-        if (!(b.draft && ui.drafts_[b.draft - 1].action) && ui.valueAt(b.item->path).isUnbound()) {
+        if (!(b.draft && (ui.drafts_[b.draft - 1].action || ui.route_.back().fresh)) && ui.valueAt(b.item->path).isUnbound()) {
             lv_obj_set_state(target, LV_STATE_CHECKED, !lv_obj_has_state(target, LV_STATE_CHECKED));
             ui.toast(b.item->label + ": not read yet");
             return;
@@ -363,6 +409,7 @@ const LvglUi::Widgets::Type LvglUi::Widgets::led = {Led::draw, Led::show, nullpt
 const LvglUi::Widgets::Type LvglUi::Widgets::readout = {nullptr, Readout::show, nullptr, nullptr, nullptr, nullptr, Readout::width, kValueText};
 const LvglUi::Widgets::Type LvglUi::Widgets::segmented = {Segmented::draw, Segmented::show, Segmented::read, nullptr, nullptr, nullptr, nullptr, kOwnLine};
 const LvglUi::Widgets::Type LvglUi::Widgets::select = {Select::draw, Select::show, Select::read, nullptr, nullptr, nullptr, Select::width};
+const LvglUi::Widgets::Type LvglUi::Widgets::timezone = {Timezone::draw, Timezone::show, Timezone::read, Timezone::event, nullptr, nullptr, nullptr, kOwnLine};
 const LvglUi::Widgets::Type LvglUi::Widgets::text = {Text::draw, Text::show, Text::read, Text::event, nullptr, nullptr, nullptr, kOwnLine};
 const LvglUi::Widgets::Type LvglUi::Widgets::password = {Text::drawPassword, Text::show, Text::read, Text::event, nullptr, nullptr, nullptr, kOwnLine};
 const LvglUi::Widgets::Type LvglUi::Widgets::textarea = {Text::drawMany, Text::show, Text::read, Text::event, nullptr, nullptr, nullptr, kOwnLine};

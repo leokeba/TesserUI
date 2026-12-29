@@ -90,6 +90,10 @@ private:
         std::string title;
         model::Access above = model::Access::None;  // what the page's ancestors require
         bool signIn = false;  // the node's login action, drawn even when hidden
+        // Adding to a list (lvgl_adding.cpp), `keyField` naming its elements:
+        model::Str suggest;  // the action whose rows are shown to pick from
+        bool fresh = false;  // a new element's draft
+        model::Str given;    // the rows found, or the fields a draft starts with (JSON)
 
         static Route to(std::string path, std::string root, bool menu = false, bool status = false) {
             Route r;
@@ -266,6 +270,10 @@ private:
               std::function<void()> done = nullptr);
     void addElement(Bound& list, const std::string& key);
     void removeElement();
+    void showSuggestions();
+    void drawSuggestions(JsonArrayConst found);
+    void drawFresh();
+    void saveFresh();
     JsonVariantConst elementOf(JsonVariantConst list) const;
     // On OK, `yes`; otherwise `no`; neither when the page is left.
     void ask(const std::string& question, std::function<void()> yes, std::function<void()> no = nullptr) {

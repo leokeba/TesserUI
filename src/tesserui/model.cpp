@@ -559,6 +559,10 @@ struct Builder {
                 leaf.hasColumns = true;
                 leaf.columns = std::move(cols);
                 if (const char* key = str(s, "key")) leaf.key = key;
+                leaf.elementForm = uiTrue(items, "form");
+                if (const char* suggest = uiStr(s, "suggest")) {
+                    if (*suggest && leaf.editable) leaf.suggest = resolvePath(suggest, parent, root);
+                }
                 // An indexed list's moved rows would leave their unwritten fields
                 // behind at their index: only keyed lists move.
                 if (leaf.editable && !leaf.key.empty() && uiTrue(s, "reorder")) leaf.reorder = true;
@@ -759,6 +763,19 @@ struct Builder {
                 group.items = std::move(advanced);
                 group.collapsed = false;
                 sec.advancedItems.push_back(std::move(group));
+            }
+        }
+        // An action suggesting a sibling list's elements is drawn by the list.
+        for (std::vector<Item>* lists : {&sec.items, &sec.advancedItems}) {
+            for (Item& l : *lists) {
+                if (l.kind != ItemKind::Leaf || l.suggest.empty()) continue;
+                for (std::vector<Item>* in : {&sec.items, &sec.advancedItems}) {
+                    for (Item& a : *in) {
+                        if (a.kind != ItemKind::Leaf || !a.isAction() || l.suggest != a.path) continue;
+                        a.suggests = l.path;
+                        l.suggestLabel = a.label;
+                    }
+                }
             }
         }
         if (sec.form) {
@@ -1103,7 +1120,7 @@ static TESSERUI_NOINLINE void arrange(Builder& b, Page& page, Item& top, std::ve
             page.cards.push_back(std::move(card));
         } else if (item.kind == ItemKind::Leaf && item.widget == Widget::Button && !item.hasField &&
                    item.type != NodeType::Object && !truthyJson(item.value) && !item.advanced && !item.hidden &&
-                   item.visibleWhen.empty()) {
+                   item.visibleWhen.empty() && item.suggests.empty()) {
             page.actions.push_back(std::move(item));
         } else {
             (item.advanced ? first.advancedItems : first.items).push_back(std::move(item));

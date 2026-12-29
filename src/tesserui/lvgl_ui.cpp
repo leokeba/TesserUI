@@ -22,11 +22,20 @@ std::string numberJson(const Item& item, double v) {
     return s;
 }
 
-std::string text(JsonVariantConst v) {
-    if (v.is<const char*>()) return v.as<const char*>();
+std::string jsonOf(JsonVariantConst v) {
     std::string out;
     serializeJson(v, out);
     return out;
+}
+
+std::string jsonString(std::string_view s) {
+    JsonDocument d;
+    d.set(s);
+    return jsonOf(d.as<JsonVariantConst>());
+}
+
+std::string text(JsonVariantConst v) {
+    return v.is<const char*>() ? std::string(v.as<const char*>()) : jsonOf(v);
 }
 
 bool isArc(const lv_obj_t* o) { return lv_obj_check_type(o, &lv_arc_class); }
@@ -73,7 +82,7 @@ int32_t textWidth(const std::string& t, const lv_font_t* font) {
 
 bool anyShown(const std::vector<Item>& items) {
     for (const Item& i : items) {
-        if (!i.hidden) return true;
+        if (isShown(i)) return true;
     }
     return false;
 }

@@ -2454,3 +2454,198 @@ TEST(lcd_bounds_in_a_view) {
 }
 
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }
+
+namespace {
+
+// TesserKIT's saved networks, forms added from a scan, and its time zone.
+struct Net {
+    std::string ssid, password, channel;
+    int priority = 5;
+    bool fixed = false;
+    std::string ip;
+};
+void describe(tesser::Object& o, Net& n) {
+    o.ui("form");
+    o.value("ssid", n.ssid).label("Network");
+    o.value("password", n.password).secret();
+    o.value("channel", n.channel);  // a scan's is a number: not taken
+    o.value("priority", n.priority).readOnly();
+    auto& s = o.object("static").label("Static IP");
+    s.value("enabled", n.fixed).label("Fixed");
+    s.value("ip", n.ip).label("Address").ui("visibleWhen", "enabled=true");
+}
+
+struct WifiRig : RichRig {
+    std::vector<Net> nets{{"home", "hunter2", "", 1, false, ""}};
+    std::string tz = "<+01>-1<+02>,M3.5.0,M10.5.0/3";  // as the web writes it
+    int scans = 0;
+    bool fails = false;
+
+    WifiRig() {
+        auto& w = node.api.object("wifi");
+        w.list("networks", nets).key("ssid").maxSize(3).label("Saved").ui("suggest", "scan");
+        w.action("scan", [this](tesser::Call& call) {
+            scans++;
+            tesser::Pending p = call.defer();
+            if (fails) {
+                p.fail(tesser::Status::Busy, "no radio");
+                return;
+            }
+            p.replyWith([](tesser::JsonWriter& j) {
+                const struct {
+                    const char* ssid;
+                    int rssi;
+                    bool secure;
+                } rows[] = {{"home", -48, true}, {"lab", -60, true}, {"", -65, true}, {"cafe", -71, false}};
+                j.beginArray();
+                for (const auto& r : rows) {
+                    j.beginObject();
+                    j.key("ssid");
+                    j.string(r.ssid);
+                    j.key("rssi");
+                    j.integer(r.rssi);
+                    j.key("channel");
+                    j.integer(6);
+                    j.key("secure");
+                    j.boolean(r.secure);
+                    j.endObject();
+                }
+                j.endArray();
+            });
+        }).label("Scan");
+        node.api.object("clock").value("tz", tz).label("Time zone").ui("widget", "timezone");
+        ui.begin("/");
+        screen.run(200, each);
+    }
+    std::string detail(const char* name) {
+        lv_obj_t* l = screen.label(name);
+        return l ? lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(l), 1)) : "(none)";
+    }
+};
+
+}  // namespace
+
+// A network picked from a scan (ui.suggest): a draft with its name, written
+// once, whole, on Save.
+TEST(lcd_suggestions_fill_a_draft) {
+    WifiRig r;
+    r.open("/wifi");
+    r.tap("Scan");
+    CHECK_EQ(r.scans, 1);
+    CHECK_EQ(r.detail("home"), "-48 dBm  " LV_SYMBOL_OK);
+    CHECK_EQ(r.detail("lab"), "-60 dBm");
+    CHECK_EQ(r.detail("cafe"), "-71 dBm \xE2\x80\xA2 open");
+    CHECK(r.screen.label("") == nullptr);  // a hidden network has no name to pick
+    r.tap("lab");
+    lv_obj_t* name = r.screen.control("Network");
+    CHECK(name && lv_obj_check_type(name, &lv_textarea_class));
+    if (!name) return;
+    CHECK_EQ(std::string(lv_textarea_get_text(name)), "lab");
+    CHECK_EQ(std::string(lv_textarea_get_text(textareaOf(r.screen.control("Channel")))), "");
+    CHECK(r.screen.label("Priority") == nullptr);  // nothing to type in a readout
+    // The draft's own values decide what shows.
+    CHECK(r.screen.label("Address") == nullptr);
+    r.screen.tap(r.screen.control("Fixed"), r.each);
+    r.screen.run(200, r.each);
+    CHECK(r.screen.label("Address") != nullptr);
+    lv_obj_t* l = r.screen.label("Password");
+    CHECK(l != nullptr);
+    if (l) r.type(textareaOf(lv_obj_get_parent(lv_obj_get_parent(l))), "secret99");
+    CHECK_EQ(r.nets.size(), static_cast<size_t>(1));  // not yet
+    r.tap("Save");
+    CHECK_EQ(r.nets.size(), static_cast<size_t>(2));
+    if (r.nets.size() == 2) {
+        CHECK_EQ(r.nets[0].password, "hunter2");  // the other kept whole
+        CHECK_EQ(r.nets[1].ssid, "lab");
+        CHECK_EQ(r.nets[1].password, "secret99");
+        CHECK(r.nets[1].fixed);
+        CHECK_EQ(r.nets[1].priority, 5);
+    }
+    CHECK_EQ(r.ui.current(), "/wifi");
+    CHECK(r.screen.label("lab") != nullptr);
+}
+
+// Back from a draft: what the scan found, without another; one the list has
+// opens as it is.
+TEST(lcd_suggestions_are_kept) {
+    WifiRig r;
+    r.open("/wifi");
+    r.tap("Scan");
+    r.tap("cafe");
+    r.ui.back();
+    r.screen.run(300, r.each);
+    CHECK_EQ(r.scans, 1);
+    CHECK_EQ(r.nets.size(), static_cast<size_t>(1));
+    r.tap("home");
+    CHECK_EQ(r.ui.current(), "/wifi/networks/home");
+    CHECK(r.screen.label("Priority") != nullptr);
+    r.ui.back();
+    r.screen.run(300, r.each);
+    r.tap(LV_SYMBOL_REFRESH " Scan");
+    CHECK_EQ(r.scans, 2);
+    CHECK(r.screen.label("lab") != nullptr);
+}
+
+TEST(lcd_suggestions_refused) {
+    WifiRig r;
+    r.fails = true;
+    r.open("/wifi");
+    r.tap("Scan");
+    CHECK(r.screen.label("no radio") != nullptr);
+    r.fails = false;
+    r.tap("Retry");
+    CHECK(r.screen.label("lab") != nullptr);
+}
+
+// Add on a list of forms: a draft too, whose key is asked for; one the list
+// has is patched, and a refusal keeps the draft.
+TEST(lcd_form_elements_are_added_through_a_draft) {
+    WifiRig r;
+    r.open("/wifi");
+    r.tap(LV_SYMBOL_PLUS " Add");
+    r.tap("Save");
+    CHECK(r.screen.label("Network: enter a value first") != nullptr);
+    CHECK_EQ(r.nets.size(), static_cast<size_t>(1));
+    r.type(r.screen.control("Network"), "home");
+    r.screen.tap(r.screen.control("Fixed"), r.each);
+    r.screen.run(200, r.each);
+    r.nets.push_back({"attic", "", "", 1, false, ""});  // since the page was drawn
+    r.tap("Save");
+    CHECK_EQ(r.nets.size(), static_cast<size_t>(2));
+    CHECK(r.nets[0].fixed);
+    CHECK_EQ(r.nets[0].password, "hunter2");
+    CHECK_EQ(r.nets[1].ssid, "attic");
+    // Past its size: refused, still there to change.
+    r.tap(LV_SYMBOL_PLUS " Add");
+    r.type(r.screen.control("Network"), "new");
+    r.nets.push_back({"cellar", "", "", 1, false, ""});
+    r.tap("Save");
+    CHECK_EQ(r.nets.size(), static_cast<size_t>(3));
+    CHECK_EQ(r.nets[2].ssid, "cellar");
+    lv_obj_t* name = r.screen.control("Network");
+    CHECK(name && lv_obj_check_type(name, &lv_textarea_class) && std::string(lv_textarea_get_text(name)) == "new");
+}
+
+// A time zone by its cities, whatever its names in the device's string.
+TEST(lcd_timezone) {
+    WifiRig r;
+    r.open("/clock");
+    lv_obj_t* c = r.screen.control("Time zone");
+    CHECK(c && lv_obj_check_type(c, &lv_dropdown_class));
+    if (!c) return;
+    char chosen[64];
+    lv_dropdown_get_selected_str(c, chosen, sizeof(chosen));
+    CHECK_EQ(std::string(chosen), "+1 Paris, Berlin, Madrid");
+    CHECK(lv_dropdown_get_text(c) == nullptr);
+    lv_dropdown_set_selected(c, static_cast<uint32_t>(lv_dropdown_get_option_index(c, "+5:45 Kathmandu")));
+    lv_obj_send_event(c, LV_EVENT_VALUE_CHANGED, nullptr);
+    r.screen.run(300, r.each);
+    CHECK_EQ(r.tz, "<+0545>-5:45");
+    // One the table hasn't: as it is.
+    r.tz = "XYZ-7:20";
+    r.ui.back();
+    r.screen.run(300, r.each);
+    r.open("/clock");
+    c = r.screen.control("Time zone");
+    CHECK(c && lv_dropdown_get_text(c) && std::string(lv_dropdown_get_text(c)) == "XYZ-7:20");
+}

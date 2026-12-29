@@ -446,6 +446,10 @@ void LvglUi::showPage() {
     setTitle(!r.title.empty() ? r.title : last.empty() ? rootLabel_ : model::humanize(last));
     message("Loading...", false);
     loading_ = true;
+    if (!r.suggest.empty()) {
+        showSuggestions();
+        return;
+    }
     std::string node, id;
     if (r.list.empty() && !r.signIn && model::viewPath(r.path, node, id)) {
         showView(node, id);
@@ -524,7 +528,11 @@ void LvglUi::showPage() {
         } else {
             setTitle(page_.label);
         }
-        drawPage();
+        if (r.fresh) {
+            drawFresh();
+        } else {
+            drawPage();
+        }
     });
 }
 
@@ -533,6 +541,8 @@ void LvglUi::drawPage() {
     for (const Item& a : page_.actions) action(content_, a);
     for (const Item& c : page_.cards) {
         if (c.hidden) continue;
+        // Nothing but what its list draws (ui.suggest).
+        if (!c.items.empty() && !anyShown(c.items) && !anyShown(c.advancedItems)) continue;
         if (!roomFor(content_)) break;
         size_t folds = folds_.size();
         lv_obj_t* body = card(c);

@@ -128,6 +128,8 @@ void write(JsonObject o, const Item& i) {
     if (i.schemaType == NodeType::Array) o["fixed"] = i.fixed;
     if (i.reorder) o["reorder"] = true;
     if (!i.key.empty()) o["key"] = i.key;
+    if (!i.suggest.empty()) o["suggest"] = i.suggest;
+    if (!i.suggests.empty()) o["suggests"] = i.suggests;
     if (!i.optionsFrom.empty()) o["optionsFrom"] = i.optionsFrom;
     if (!i.optionsValue.empty()) o["optionsValue"] = i.optionsValue;
 }
@@ -159,11 +161,10 @@ void write(JsonArray a, const std::vector<MenuEntry>& entries) {
 }
 
 // Fields of the web model this one doesn't keep: help text (hidden on small
-// screens, section 4), widgets it doesn't draw yet, access levels, a list's
-// suggestions (ui.suggest, web only: its action stays a button here) and an
+// screens, section 4), widgets it doesn't draw yet, access levels, and an
 // object argument's field default (the web starts its form from it), later
 // here.
-const char* const kDropped[] = {"description", "script", "readable", "contentType", "lines", "schemaHash", "files", "suggest", "suggests",
+const char* const kDropped[] = {"description", "script", "readable", "contentType", "lines", "schemaHash", "files",
                                 "default"};
 
 void project(JsonVariant v) {

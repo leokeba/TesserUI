@@ -24,6 +24,10 @@ constexpr uint32_t kThrottleMs = 100;  // sliders: one write per 100 ms while dr
 // from it after the last row is drawn.
 constexpr size_t kBuildReserve = 20 * 1024;
 
+// What a value or a string is as JSON.
+std::string jsonOf(JsonVariantConst v);
+std::string jsonString(std::string_view s);
+
 std::string numberJson(const Item& item, double v);
 
 // What a reply or a value reads as on screen: strings as they are.
@@ -46,11 +50,15 @@ double clampTo(const Item& i, double v);
 
 std::vector<std::string_view> segmentsOf(std::string_view path);
 
+// Whether a page draws the item where it is: not hidden, nor drawn by the
+// list it suggests elements for.
+inline bool isShown(const Item& i) { return !i.hidden && i.suggests.empty(); }
+
 bool anyShown(const std::vector<Item>& items);
 
 // A list's row: what tapping it, or its switch, does.
 struct LvglUi::RowRef {
-    enum Kind : uint8_t { Open, Switch, Add, Page };
+    enum Kind : uint8_t { Open, Switch, Add, Page, Suggest };
     LvglUi* ui = nullptr;
     size_t list = 0;  // the list's Bound
     Kind kind = Open;
@@ -141,7 +149,7 @@ struct LvglUi::Widgets {
     };
     static const Type& of(Widget w);
 
-    static const Type toggle, checkbox, led, readout, segmented, select, text, password, textarea, flags, color;
+    static const Type toggle, checkbox, led, readout, segmented, select, text, password, textarea, flags, color, timezone;
     static const Type slider, knob, number, bar, gauge, chart;
     static const Type list;
 
@@ -159,6 +167,7 @@ struct LvglUi::Widgets {
     struct Text;
     struct Flags;
     struct Color;
+    struct Timezone;
     struct Slider;
     struct Knob;
     struct Number;

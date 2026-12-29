@@ -51,9 +51,6 @@ Draw drawn(const Item& item, Widget& w) {
         case Widget::Radio:
             w = Widget::Select;
             return Draw::Control;
-        case Widget::Timezone:
-            w = Widget::Text;
-            return Draw::Control;
         case Widget::Json:
         case Widget::Events:
             return Draw::Hidden;
@@ -87,6 +84,7 @@ const LvglUi::Widgets::Type& LvglUi::Widgets::of(Widget w) {
         case Widget::Chart: return chart;
         case Widget::Segmented: return segmented;
         case Widget::Select: return select;
+        case Widget::Timezone: return timezone;
         case Widget::Text: return text;
         case Widget::Password: return password;
         case Widget::Textarea: return textarea;
