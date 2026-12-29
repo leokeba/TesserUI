@@ -159,6 +159,7 @@ void LvglUi::rows(Bound& b, JsonVariantConst v) {
             if (at(e, switchCol->path).as<bool>()) lv_obj_add_state(sw, LV_STATE_CHECKED);
             RowRef* rr = ref(RowRef::Switch);
             rr->path = item.path + "/" + id + "/" + switchCol->path;
+            rr->item = switchCol;
             lv_obj_add_event_cb(sw, onRow, LV_EVENT_VALUE_CHANGED, rr);
         }
         lv_obj_t* chevron = lv_label_create(r);
@@ -216,9 +217,17 @@ void LvglUi::rowEvent(RowRef& r, lv_event_t* e) {
     lv_event_code_t code = lv_event_get_code(e);
     lv_obj_t* target = lv_event_get_target_obj(e);
     switch (r.kind) {
-        case RowRef::Switch:
-            send(r.path, lv_obj_has_state(target, LV_STATE_CHECKED) ? "true" : "false", item.label);
+        case RowRef::Switch: {
+            std::string json = lv_obj_has_state(target, LV_STATE_CHECKED) ? "true" : "false";
+            if (r.item->confirm.empty()) {
+                send(r.path, json, item.label);
+                return;
+            }
+            size_t index = r.list;  // the rows may be drawn again meanwhile
+            ask(r.item->confirm, [this, index, path = r.path, json] { send(path, json, bound_[index]->item->label); },
+                [this, index] { restore(*bound_[index]); });
             return;
+        }
         case RowRef::Open: {
             Route next = Route::to(item.path + "/" + r.id, rootOf(item.path));
             next.list = item.path;

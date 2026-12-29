@@ -115,6 +115,7 @@ void LvglUi::loop() {
             if (!json.empty() && json != b->sent) commit(*b, json);
         }
     }
+    chartsMove(now);
     keepAlive(now);
     if (toast_ && toastUntil_ && static_cast<int32_t>(now - toastUntil_) >= 0) {
         lv_obj_set_hidden(toast_, true);

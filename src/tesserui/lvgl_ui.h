@@ -274,6 +274,10 @@ private:
     void write(Bound& b, const std::string& json);
     // A value from a control: written, or kept in its draft.
     void commit(Bound& b, const std::string& json);
+    // The control shows the device's value again: its edit isn't sent.
+    void restore(Bound& b);
+    // Value charts move on with time, whether their value changes or not.
+    void chartsMove(uint32_t now);
     void draftChanged(size_t draft);
     void submitDraft(size_t draft);
     void resetDraft(size_t draft);
@@ -284,7 +288,7 @@ private:
     void addElement(Bound& list, const std::string& key);
     void removeElement();
     JsonVariantConst elementOf(JsonVariantConst list) const;
-    void ask(const std::string& question, std::function<void()> yes);
+    void ask(const std::string& question, std::function<void()> yes, std::function<void()> no = nullptr);
     void ensureEvents();
     void ensureAuth();
     void discoverAuth(const std::string& root, int depth);
@@ -395,6 +399,7 @@ private:
     JsonDocument elementSchema_;           // and its element's schema
     bool listEditable_ = false;
     std::function<void()> confirmed_;      // the question's yes
+    std::function<void()> declined_;       // and its no, if it matters
     std::vector<NodeAuth> auth_;
     SignInHandler onSignIn_;
     lv_obj_t* signIn_ = nullptr;      // the header's sign-in button

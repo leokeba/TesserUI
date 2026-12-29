@@ -4,6 +4,8 @@
 
 #if __has_include(<lvgl.h>)
 
+#include <chrono>
+
 namespace tesserui {
 
 namespace {
@@ -151,10 +153,48 @@ void colorOf(JsonVariantConst v, uint8_t rgb[3]) {
     rgb[2] = static_cast<uint8_t>(c);
 }
 
+// A value's chart shifts: its newest point is the one before its start.
+uint32_t newestId(lv_obj_t* chart, lv_chart_series_t* series) {
+    uint32_t n = lv_chart_get_point_count(chart);
+    return (lv_chart_get_x_start_point(chart, series) + n - 1) % n;
+}
+
+int32_t newest(lv_obj_t* chart, lv_chart_series_t* series) {
+    return lv_chart_get_series_y_array(chart, series)[newestId(chart, series)];
+}
+
+// The value's range, else its points' with a margin.
+void chartRange(lv_obj_t* chart, lv_chart_series_t* series, const Item& item, double scale) {
+    double lo = item.min * scale, hi = item.max * scale;
+    if (!(item.hasMin && item.hasMax)) {
+        const int32_t* y = lv_chart_get_series_y_array(chart, series);
+        bool any = false;
+        for (uint32_t i = 0; i < lv_chart_get_point_count(chart); i++) {
+            if (y[i] == LV_CHART_POINT_NONE) continue;
+            lo = any ? fmin(lo, y[i]) : y[i];
+            hi = any ? fmax(hi, y[i]) : y[i];
+            any = true;
+        }
+        if (!any) return;
+        double pad = hi > lo ? (hi - lo) * 0.1 : fabs(hi) > 0 ? fabs(hi) * 0.1 : scale;
+        lo -= pad;
+        hi += pad;
+    }
+    lv_chart_set_axis_range(chart, LV_CHART_AXIS_PRIMARY_Y, static_cast<int32_t>(floor(lo)), static_cast<int32_t>(ceil(hi)));
+}
+
+// ui.value "$now": this device's clock in milliseconds since 1970, as the
+// browser's on the web; empty while it isn't set.
+std::string clockMs() {
+    using namespace std::chrono;
+    int64_t ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    return ms < 1577836800000 ? std::string() : std::to_string(ms);  // before 2020
+}
+
 }  // namespace
 
 void LvglUi::sync(Bound& b) {
-    if (!b.item || b.section || b.forAction || b.pending > 0 || b.edited || typing_ == &b || (!b.control && !b.value)) return;
+    if (!b.item || b.section || b.forAction || b.pending > 0 || b.edited || b.unsent || typing_ == &b || (!b.control && !b.value)) return;
     if (b.widget == Widget::Link) {
         if (b.value) showSummary(b);
         return;
@@ -259,31 +299,24 @@ void LvglUi::sync(Bound& b) {
                 JsonArrayConst a = v.as<JsonArrayConst>();
                 uint32_t n = static_cast<uint32_t>(a.size() < 2 ? 2 : a.size());
                 lv_chart_set_point_count(b.control, n);
-                b.samples.clear();
-                for (JsonVariantConst x : a) b.samples.push_back(x.as<double>());
-                for (uint32_t i = 0; i < b.samples.size(); i++) {
-                    lv_chart_set_series_value_by_id(b.control, b.series, i, static_cast<int32_t>(lround(b.samples[i] * b.scale)));
+                lv_chart_set_all_values(b.control, b.series, LV_CHART_POINT_NONE);
+                uint32_t i = 0;
+                for (JsonVariantConst x : a) {
+                    lv_chart_set_series_value_by_id(b.control, b.series, i++, static_cast<int32_t>(lround(x.as<double>() * b.scale)));
                 }
             } else {
                 // A value's history, kept while it is watched (section 7.7).
-                b.samples.push_back(v.as<double>());
-                if (b.samples.size() > lv_chart_get_point_count(b.control)) b.samples.erase(b.samples.begin());
-                lv_chart_set_next_value(b.control, b.series, static_cast<int32_t>(lround(v.as<double>() * b.scale)));
+                // The newest point is now's; chartsMove() starts the next.
+                int32_t at = static_cast<int32_t>(lround(v.as<double>() * b.scale));
+                if (newest(b.control, b.series) == LV_CHART_POINT_NONE) {
+                    lv_chart_set_next_value(b.control, b.series, at);
+                    b.chartMoved = lv_tick_get();
+                } else {
+                    lv_chart_set_series_value_by_id(b.control, b.series, newestId(b.control, b.series), at);
+                }
                 setLabel(b.value, model::formatValue(v, item).c_str());
             }
-            double lo = item.hasMin ? item.min : 0, hi = item.hasMax ? item.max : 0;
-            if (!(item.hasMin && item.hasMax) && !b.samples.empty()) {
-                lo = hi = b.samples[0];
-                for (double x : b.samples) {
-                    lo = fmin(lo, x);
-                    hi = fmax(hi, x);
-                }
-                double pad = hi > lo ? (hi - lo) * 0.1 : (fabs(hi) > 0 ? fabs(hi) * 0.1 : 1);
-                lo -= pad;
-                hi += pad;
-            }
-            lv_chart_set_axis_range(b.control, LV_CHART_AXIS_PRIMARY_Y, static_cast<int32_t>(floor(lo * b.scale)),
-                                    static_cast<int32_t>(ceil(hi * b.scale)));
+            chartRange(b.control, b.series, item, b.scale);
             lv_chart_refresh(b.control);
             break;
         }
@@ -638,8 +671,14 @@ lv_obj_t* LvglUi::control(Bound& b, lv_obj_t* parent, Widget w) {
             lv_chart_set_type(c, LV_CHART_TYPE_LINE);
             lv_chart_set_div_line_count(c, 3, 0);
             lv_obj_set_style_size(c, 0, 0, LV_PART_INDICATOR);  // no point markers
-            uint32_t n = item.history ? item.history : 60;
-            lv_chart_set_point_count(c, n < 10 ? 10 : n > 120 ? 120 : n);
+            if (item.schemaType != NodeType::Array) {
+                // ui.history seconds, a point for each 100 ms (the
+                // subscription's interval) or more: at most 120.
+                uint32_t seconds = item.history ? item.history : 60;
+                uint32_t n = seconds >= 12 ? 120 : seconds * 10;
+                lv_chart_set_point_count(c, n);
+                b.chartEvery = static_cast<uint32_t>(static_cast<uint64_t>(seconds) * 1000 / n);
+            }
             b.scale = scaleFor(item);
             b.series = lv_chart_add_series(c, lv_palette_main(LV_PALETTE_BLUE), LV_CHART_AXIS_PRIMARY_Y);
             lv_chart_set_all_values(c, b.series, LV_CHART_POINT_NONE);
@@ -671,6 +710,7 @@ lv_obj_t* LvglUi::control(Bound& b, lv_obj_t* parent, Widget w) {
                 lv_obj_set_style_margin_right(sl, 10, 0);
                 lv_slider_set_range(sl, 0, 255);
                 on(sl, {LV_EVENT_VALUE_CHANGED, LV_EVENT_RELEASED});
+                if (!item.confirm.empty()) on(sl, {LV_EVENT_PRESS_LOST});
                 lv_obj_add_event_cb(sl, onSliderKey, static_cast<lv_event_code_t>(LV_EVENT_KEY | LV_EVENT_PREPROCESS), &b);
                 focusable(sl);
             }
@@ -679,6 +719,7 @@ lv_obj_t* LvglUi::control(Bound& b, lv_obj_t* parent, Widget w) {
         default:
             break;
     }
+    if (!item.confirm.empty() && (w == Widget::Slider || w == Widget::Knob)) on(c, {LV_EVENT_PRESS_LOST});
     b.control = c;
     if (c && w != Widget::Flags && w != Widget::Color) focusable(c);
     return c;
@@ -880,7 +921,13 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
             return;
         }
         std::string arg = "null";
-        if (!item.value.empty()) {
+        if (item.value == "\"$now\"") {
+            arg = clockMs();
+            if (arg.empty()) {
+                toast("This screen's clock isn't set", true);
+                return;
+            }
+        } else if (!item.value.empty()) {
             arg = item.value;
         } else if (b.forAction) {
             arg = controlJson(b);
@@ -926,6 +973,17 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
                 commit(b, controlJson(b));
                 return;
             }
+            if (!item.confirm.empty()) {
+                // Asked once, when it is let go: nothing is sent on the way.
+                if (code == LV_EVENT_VALUE_CHANGED) {
+                    b.unsent = true;
+                } else if (b.unsent && code == LV_EVENT_RELEASED) {
+                    commit(b, controlJson(b));
+                } else if (b.unsent) {
+                    restore(b);  // the page scrolled away under the finger
+                }
+                return;
+            }
             uint32_t now = lv_tick_get();
             if (code == LV_EVENT_RELEASED) {
                 b.dirty = false;
@@ -941,6 +999,7 @@ void LvglUi::event(Bound& b, lv_event_t* e) {
         }
         case Widget::Number: {
             if (target == b.minus || target == b.plus) {
+                if (code == LV_EVENT_LONG_PRESSED_REPEAT && !b.draft && !b.forAction && !item.confirm.empty()) return;  // each step is asked about
                 const char* t = lv_textarea_get_text(b.control);
                 double v = strtod(t, nullptr);
                 if (fabs(v) > kMaxExact) return;  // a step would round it
@@ -1011,8 +1070,21 @@ void LvglUi::textDone(Bound& b, bool ok) {
         sync(b);
         return;
     }
-    write(b, json);
+    commit(b, json);
     if (b.item->secret) clearSecret(b);
+}
+
+void LvglUi::chartsMove(uint32_t now) {
+    for (auto& bp : bound_) {
+        Bound& b = *bp;
+        if (!b.chartEvery || now - b.chartMoved < b.chartEvery) continue;
+        int32_t last = newest(b.control, b.series);
+        if (last == LV_CHART_POINT_NONE) continue;  // no value yet
+        uint32_t steps = (now - b.chartMoved) / b.chartEvery, n = lv_chart_get_point_count(b.control);
+        b.chartMoved += steps * b.chartEvery;
+        for (uint32_t i = 0; i < steps && i < n; i++) lv_chart_set_next_value(b.control, b.series, last);
+        chartRange(b.control, b.series, *b.item, b.scale);
+    }
 }
 
 }  // namespace tesserui

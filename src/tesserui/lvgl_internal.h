@@ -54,6 +54,7 @@ struct LvglUi::RowRef {
     std::string path;  // a switch's
     std::string title;
     lv_obj_t* field = nullptr;  // a keyed list's new key
+    const Item* item = nullptr;  // a switch's
 };
 
 // A control bound to a path: a value's, an action's, or a link to open.
@@ -75,6 +76,7 @@ struct LvglUi::Bound {
     int pending = 0;
     uint32_t lastSent = 0;
     bool dirty = false;
+    bool unsent = false;  // moved or typed, and its question (ui.confirm) not answered yet
     std::string sent;   // the last value written
     std::string shown;  // the value's JSON as last shown
     double scale = 1;
@@ -91,7 +93,8 @@ struct LvglUi::Bound {
     size_t draftApply = 0;   // a draft's apply or reset button
     size_t draftReset = 0;
     lv_chart_series_t* series = nullptr;
-    std::vector<double> samples;  // a chart's, for its range
+    uint32_t chartEvery = 0;  // a value's chart: milliseconds a point
+    uint32_t chartMoved = 0;  // when its last point was started
     lv_obj_t* swatch = nullptr;   // a colour's
     lv_obj_t* needle = nullptr;   // a gauge's needle (an lv_line in its scale)
     lv_scale_section_t* fill = nullptr;  // and its dial, filled up to the value

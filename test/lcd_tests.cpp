@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <string>
 #include <vector>
@@ -2121,6 +2122,240 @@ TEST(lcd_64_bit_integers_stay_exact) {
     CHECK(r.node.serial == 18446744073709551615ull);
     enter("Offset", "-9007199254740993", "-9007199254740995");
     CHECK(r.node.offset == -9007199254740995);
+}
+
+// ---- Values asked about, the screen's clock, charts in time -----------------
+
+namespace {
+
+// A page of values with ui.confirm, a "$now" button and charts.
+struct AskNode {
+    tesser::Api api;
+    bool power = false;
+    int speed = 0, count = 3, writes = 0;
+    char name[9] = "lamp";
+    int64_t clock = 0;
+    double temp = 20;
+    double drive = 0;
+    int drives = 0;
+    struct Source {
+        std::string name;
+        bool on = false;
+    };
+    std::vector<Source> sources{{"Sun", false}, {"Moon", false}};
+
+    AskNode() {
+        auto& a = api.object("ask");
+        a.value("power", power).ui("confirm", "Switch it?");
+        a.value("speed", [this] { return speed; }, [this](int v) { speed = v; writes++; })
+            .range(-100, 100)
+            .ui("confirm", "Turn it?");
+        a.value("count", count).ui("confirm", "Change it?");
+        a.value("name", name).ui("confirm", "Rename it?");
+        api.object("jog").value("drive", [this] { return drive; }, [this](double v) { drive = v; drives++; })
+            .range(-1, 1)
+            .ui("keepalive", 200)
+            .ui("confirm", "Drive it?");
+        api.object("lists").list("sources", sources, [](tesser::Object& o, Source& s) {
+            o.value("name", s.name);
+            o.value("on", s.on).ui("confirm", "Switch the source?");
+        }).key("name");
+        auto& c = api.object("clock");
+        c.action("set", [this](int64_t ms) { clock = ms; }).ui("value", "$now");
+        auto& g = api.object("graph");
+        g.value("temp", temp).readOnly().watch().ui("widget", "chart").ui("history", 12);
+    }
+};
+
+struct AskRig {
+    AskNode node;
+    tesser::LocalClient client{node.api};
+    lcd::Screen screen{320, 480};
+    tesserui::LvglUi ui{client, screen.display()};
+    std::function<void()> each = [this] {
+        node.api.poll(lv_tick_get());
+        ui.loop();
+    };
+    explicit AskRig(const char* path, bool encoder = false) {
+        if (encoder) ui.input(screen.encoder());
+        ui.begin("/");
+        screen.run(200, each);
+        ui.open(path);
+        screen.run(300, each);
+    }
+    void answer(const char* button) {
+        screen.tap(screen.label(button), each);
+        screen.run(300, each);
+    }
+};
+
+}  // namespace
+
+TEST(lcd_value_confirm_asks_first) {
+    AskRig r("/ask");
+    lv_obj_t* sw = r.screen.control("Power");
+    CHECK(sw && lv_obj_check_type(sw, &lv_switch_class));
+    if (!sw) return;
+    r.screen.tap(sw, r.each);
+    r.screen.run(300, r.each);
+    CHECK(!r.node.power);
+    CHECK(r.screen.label("Switch it?") != nullptr);
+    r.answer("Cancel");
+    CHECK(!r.node.power);
+    CHECK(!lv_obj_has_state(sw, LV_STATE_CHECKED));  // the device's value again
+    r.screen.tap(sw, r.each);
+    r.answer("OK");
+    CHECK(r.node.power);
+    CHECK(lv_obj_has_state(sw, LV_STATE_CHECKED));
+}
+
+TEST(lcd_slider_confirm_asks_once_when_let_go) {
+    AskRig r("/ask");
+    lv_obj_t* slider = r.screen.control("Speed");
+    CHECK(slider && lv_obj_check_type(slider, &lv_slider_class));
+    if (!slider) return;
+    lv_area_t a;
+    lv_obj_get_coords(slider, &a);
+    int32_t y = (a.y1 + a.y2) / 2, mid = (a.x1 + a.x2) / 2;
+    for (int32_t x = mid; x < mid + 60; x += 10) {
+        r.screen.press(x, y);
+        r.screen.run(150, r.each);  // past the throttle
+    }
+    CHECK_EQ(r.node.writes, 0);
+    CHECK(r.screen.label("Turn it?") == nullptr);
+    r.screen.release();
+    r.screen.run(100, r.each);
+    CHECK(r.screen.label("Turn it?") != nullptr);
+    CHECK_EQ(r.node.writes, 0);
+    r.answer("Cancel");
+    CHECK_EQ(r.node.writes, 0);
+    CHECK_EQ(lv_slider_get_value(slider), 0);
+    r.screen.tap(slider, r.each, 0.75f, 0.5f);
+    r.answer("OK");
+    CHECK_EQ(r.node.writes, 1);
+    CHECK(r.node.speed > 40 && r.node.speed < 60);
+}
+
+TEST(lcd_number_and_text_confirm) {
+    AskRig r("/ask");
+    lv_obj_t* l = r.screen.label("Count");
+    lv_obj_t* box = l ? lv_obj_get_child(lv_obj_get_parent(l), 1) : nullptr;
+    CHECK(box != nullptr);
+    if (!box) return;
+    r.screen.tap(lv_obj_get_child(box, -1), r.each);
+    CHECK(r.screen.label("Change it?") != nullptr);
+    r.answer("Cancel");
+    CHECK_EQ(r.node.count, 3);
+    CHECK_EQ(std::string(lv_textarea_get_text(lv_obj_get_child(box, 1))), "3");
+    r.screen.tap(lv_obj_get_child(box, -1), r.each);
+    r.answer("OK");
+    CHECK_EQ(r.node.count, 4);
+    lv_obj_t* ta = r.screen.control("Name");
+    CHECK(ta && lv_obj_check_type(ta, &lv_textarea_class));
+    if (!ta) return;
+    r.screen.tap(ta, r.each);
+    lv_textarea_set_text(ta, "porch");
+    lv_obj_send_event(ta, LV_EVENT_READY, nullptr);
+    r.screen.run(200, r.each);
+    CHECK_EQ(std::string(r.node.name), "lamp");
+    r.answer("OK");
+    CHECK_EQ(std::string(r.node.name), "porch");
+}
+
+TEST(lcd_encoder_slider_confirm) {
+    AskRig r("/ask", true);
+    lv_obj_t* slider = r.screen.control("Speed");
+    for (int i = 0; i < 20 && lv_group_get_focused(r.ui.group()) != slider; i++) r.screen.turn(1, r.each);
+    CHECK(slider && lv_group_get_focused(r.ui.group()) == slider);
+    r.screen.push(r.each);  // edit
+    CHECK(lv_group_get_editing(r.ui.group()));
+    r.screen.turn(3, r.each);
+    r.screen.run(300, r.each);
+    CHECK_EQ(r.node.writes, 0);
+    r.ui.escape();  // not sent: the device's value again
+    r.screen.run(100, r.each);
+    CHECK_EQ(lv_slider_get_value(slider), 0);
+    r.screen.push(r.each);
+    r.screen.turn(3, r.each);
+    r.screen.push(r.each);  // a press asks
+    CHECK(r.screen.label("Turn it?") != nullptr);
+    r.ui.escape();  // as Cancel
+    r.screen.run(100, r.each);
+    CHECK(r.screen.label("Turn it?") == nullptr);
+    CHECK_EQ(lv_slider_get_value(slider), 0);
+    CHECK_EQ(r.node.writes, 0);
+}
+
+TEST(lcd_list_switch_confirm) {
+    AskRig r("/lists");
+    auto sw = [&] {
+        lv_obj_t* sun = r.screen.label("Sun");
+        lv_obj_t* row = sun ? lv_obj_get_parent(sun) : nullptr;
+        for (uint32_t i = 0; row && i < lv_obj_get_child_count(row); i++) {
+            lv_obj_t* c = lv_obj_get_child(row, static_cast<int32_t>(i));
+            if (lv_obj_check_type(c, &lv_switch_class)) return c;
+        }
+        return static_cast<lv_obj_t*>(nullptr);
+    };
+    CHECK(sw() != nullptr);
+    if (!sw()) return;
+    r.screen.tap(sw(), r.each);
+    r.screen.run(200, r.each);
+    CHECK(!r.node.sources[0].on);
+    CHECK(r.screen.label("Switch the source?") != nullptr);
+    r.answer("Cancel");
+    CHECK(!r.node.sources[0].on);
+    CHECK(sw() && !lv_obj_has_state(sw(), LV_STATE_CHECKED));
+    r.screen.tap(sw(), r.each);
+    r.answer("OK");
+    CHECK(r.node.sources[0].on);
+}
+
+// What is on screen isn't kept alive before its question is answered.
+TEST(lcd_keepalive_waits_for_confirm) {
+    AskRig r("/jog");
+    lv_obj_t* l = r.screen.label("Drive");
+    lv_obj_t* slider = l ? lv_obj_get_child(lv_obj_get_parent(lv_obj_get_parent(l)), 1) : nullptr;
+    CHECK(slider && lv_obj_check_type(slider, &lv_slider_class));
+    if (!slider) return;
+    r.screen.tap(slider, r.each, 0.75f, 0.5f);
+    r.screen.run(1000, r.each);
+    CHECK_EQ(r.node.drives, 0);
+    r.answer("OK");
+    r.screen.run(1000, r.each);
+    CHECK(r.node.drives >= 4);
+}
+
+TEST(lcd_now_sends_the_clock) {
+    AskRig r("/clock");
+    r.screen.tap(r.screen.label("Set"), r.each);
+    r.screen.run(200, r.each);
+    int64_t now = static_cast<int64_t>(time(nullptr)) * 1000;
+    CHECK(r.node.clock > now - 10000 && r.node.clock < now + 10000);
+}
+
+TEST(lcd_chart_spans_its_seconds) {
+    AskRig r("/graph");
+    lv_obj_t* chart = r.screen.control("Temp");
+    CHECK(chart && lv_obj_check_type(chart, &lv_chart_class));
+    if (!chart) return;
+    CHECK_EQ(lv_chart_get_point_count(chart), 120u);  // 12 s, 100 ms each
+    if (lv_chart_get_point_count(chart) != 120) return;
+    lv_chart_series_t* s = lv_chart_get_series_next(chart, nullptr);
+    auto drawn = [&] {
+        int n = 0;
+        for (uint32_t i = 0; i < 120; i++) n += lv_chart_get_series_y_array(chart, s)[i] != LV_CHART_POINT_NONE;
+        return n;
+    };
+    int before = drawn();
+    r.screen.run(3000, r.each);  // nothing changes: the line goes on
+    CHECK(abs(drawn() - before - 30) <= 1);
+    // A quarter of the span at one value, the next at another.
+    r.node.temp = 30;
+    r.screen.run(3000, r.each);
+    int hot = 0;
+    for (uint32_t i = 0; i < 120; i++) hot += lv_chart_get_series_y_array(chart, s)[i] == 3000;
+    CHECK(hot >= 26 && hot <= 32);
 }
 
 int main(int argc, char** argv) { return check::run(argc > 1 ? argv[1] : nullptr) ? 1 : 0; }

@@ -253,6 +253,9 @@ void LvglUi::escape() {
         msgbox_ = nullptr;
         confirmed_ = nullptr;
         endModal();
+        std::function<void()> no = std::move(declined_);
+        declined_ = nullptr;
+        if (no && confirmGen_ == gen_) no();
         return;
     }
     if (typing_ && typingArea_) {
@@ -264,6 +267,10 @@ void LvglUi::escape() {
         lv_obj_t* f = lv_group_get_focused(group_);
         if (f && lv_obj_check_type(f, &lv_dropdown_class) && lv_dropdown_is_open(f)) lv_dropdown_close(f);
         lv_group_set_editing(group_, false);
+        // A slider moved but not asked about yet (ui.confirm): back.
+        for (auto& b : bound_) {
+            if (b->unsent) restore(*b);
+        }
         return;
     }
     back();
@@ -408,8 +415,10 @@ void LvglUi::hideKeyboard() {
 
 // A question (ui.confirm) with Cancel and OK; `yes` runs on OK, on the same
 // page only.
-void LvglUi::ask(const std::string& question, std::function<void()> yes) {
+void LvglUi::ask(const std::string& question, std::function<void()> yes, std::function<void()> no) {
+    if (msgbox_) return;  // one at a time
     confirmed_ = std::move(yes);
+    declined_ = std::move(no);
     confirmGen_ = gen_;
     msgbox_ = lv_msgbox_create(nullptr);
     lv_msgbox_add_text(msgbox_, fit(question).c_str());
@@ -423,9 +432,10 @@ void LvglUi::ask(const std::string& question, std::function<void()> yes) {
         lv_msgbox_close(ui->msgbox_);
         ui->msgbox_ = nullptr;
         ui->endModal();
-        std::function<void()> then = std::move(ui->confirmed_);
+        std::function<void()> then = std::move(ok ? ui->confirmed_ : ui->declined_);
         ui->confirmed_ = nullptr;
-        if (ok && then && ui->confirmGen_ == ui->gen_) then();
+        ui->declined_ = nullptr;
+        if (then && ui->confirmGen_ == ui->gen_) then();
     };
     lv_obj_add_event_cb(cancel, onAnswer, LV_EVENT_CLICKED, this);
     lv_obj_add_event_cb(confirmOk_, onAnswer, LV_EVENT_CLICKED, this);

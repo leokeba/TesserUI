@@ -341,7 +341,7 @@ void LvglUi::keepAlive(uint32_t now) {
     if (offline_ || !online_) return;
     for (auto& bp : bound_) {
         Bound& b = *bp;
-        if (!b.item || !b.item->keepalive || b.stalled || b.keeping || b.pending > 0 || b.draft || b.forAction || !b.control) continue;
+        if (!b.item || !b.item->keepalive || b.stalled || b.unsent || b.keeping || b.pending > 0 || b.draft || b.forAction || !b.control) continue;
         if (b.item->isAction() || now - b.lastKeep < b.item->keepalive) continue;
         if (lv_obj_has_state(b.control, LV_STATE_DISABLED) || typing_ == &b) continue;
         bool shown = true;

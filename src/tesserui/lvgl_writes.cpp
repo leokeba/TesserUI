@@ -20,7 +20,28 @@ void LvglUi::commit(Bound& b, const std::string& json) {
         draftChanged(b.draft - 1);
         return;
     }
-    write(b, json);
+    if (b.item->confirm.empty()) {
+        write(b, json);
+        return;
+    }
+    if (json == b.shown) {  // nothing to ask about
+        restore(b);
+        return;
+    }
+    b.unsent = true;
+    size_t index = b.index;
+    ask(b.item->confirm,
+        [this, index, json] {
+            bound_[index]->unsent = false;
+            write(*bound_[index], json);
+        },
+        [this, index] { restore(*bound_[index]); });
+}
+
+void LvglUi::restore(Bound& b) {
+    b.unsent = false;
+    b.shown.clear();
+    sync(b);
 }
 
 bool LvglUi::offlineRefused(const std::string& what) {
