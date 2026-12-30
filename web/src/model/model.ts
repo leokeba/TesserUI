@@ -133,6 +133,10 @@ export interface Leaf extends Base {
   reorder?: boolean;
   // Keyed lists: the field naming each row.
   key?: string;
+  // Indexed lists whose elements hold a secret: only the last row can be
+  // removed. The rows after a removed one move down a place, and their
+  // secrets, which can't be read, would stay behind for others to take.
+  lastOnly?: boolean;
   // Lists: the action whose reply rows suggest new elements (ui.suggest).
   suggest?: string;
   // That action: drawn by its list, not as a button of its own (web only).
@@ -345,6 +349,7 @@ export function buildLeaf(name: string, path: string, s: Schema, parent: string,
       leaf.maxSize = s.maxSize;
       const cols = (leaf.columns = s.items ? columns(s.items, '') : []);
       if (s.key) leaf.key = s.key;
+      else if (s.items && holdsSecret(s.items)) leaf.lastOnly = true;
       const suggest = uiStr(s, 'suggest');
       if (suggest && leaf.editable) leaf.suggest = resolvePath(suggest, parent, nodeRoot);
       // An indexed list's moved rows would leave their unwritten fields
@@ -515,6 +520,11 @@ function action(leaf: Leaf, s: Schema, parent: string): Leaf {
   boundsHint(leaf, s, parent);
   choices(leaf, s, parent);
   return leaf;
+}
+
+// Whether an element holds a secret, however deep, hidden ones included.
+function holdsSecret(s: Schema): boolean {
+  return !!s.secret || (!!s.items && holdsSecret(s.items)) || Object.values(s.children ?? {}).some(holdsSecret);
 }
 
 // The leaves of a list element, flattened: nested objects contribute their

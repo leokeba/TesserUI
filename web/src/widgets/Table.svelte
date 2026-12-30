@@ -80,6 +80,8 @@
     newKey = '';
   }
   const remove = (i: number) => send(copy().filter((_, j) => j !== i));
+  // A row that must stay while others follow it (lastOnly, model.ts).
+  const held = (i: number) => !!leaf.lastOnly && i < rows.length - 1;
   function move(i: number, by: number) {
     const next = copy();
     [next[i], next[i + by]] = [next[i + by], next[i]];
@@ -179,6 +181,9 @@
 </script>
 
 <!-- Moving a row (ui.reorder): up, down. -->
+{#snippet remover(i: number, k: string | number)}
+  <button type="button" class="quiet" disabled={disabled || held(i)} title={held(i) ? t('Only the last row can be removed') : undefined} aria-label={t('Remove row {i}', { i: k })} onclick={() => remove(i)}><Icon name="trash" /></button>
+{/snippet}
 {#snippet mover(i: number, k: string | number)}
   <span class="move">
     <button type="button" class="quiet up" disabled={disabled || !i} aria-label={t('Move row {i} up', { i: k })} onclick={() => move(i, -1)}><Icon name="down" /></button>
@@ -252,7 +257,7 @@
           {/each}
           {#if leaf.reorder}{@render mover(i, k)}{/if}
           {#if resizable}
-            <button type="button" class="quiet" {disabled} aria-label={t('Remove row {i}', { i: k })} onclick={() => remove(i)}><Icon name="trash" /></button>
+            {@render remover(i, k)}
           {/if}
         </div>
         {#if open === k}<div class="detail"><Section sec={detail(path)} /></div>{/if}
@@ -316,7 +321,7 @@
           {/each}
           {#if leaf.reorder}<td>{@render mover(i, i)}</td>{/if}
           {#if resizable}
-            <td><button type="button" class="quiet" {disabled} aria-label={t('Remove row {i}', { i })} onclick={() => remove(i)}><Icon name="trash" /></button></td>
+            <td>{@render remover(i, i)}</td>
           {/if}
         </tr>
       {:else}

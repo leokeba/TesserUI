@@ -270,7 +270,7 @@ void LvglUi::clearContent() {
     folds_.clear();
     cut_ = false;
     logs_.clear();
-    moveUp_ = moveDown_ = place_ = nullptr;
+    moveUp_ = moveDown_ = place_ = remove_ = removeWhy_ = nullptr;
 }
 
 void LvglUi::drawMenu(const std::vector<model::MenuEntry>& menu, const std::string& home, const std::string& root) {

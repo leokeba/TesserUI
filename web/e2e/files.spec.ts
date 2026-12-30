@@ -146,3 +146,39 @@ test('file nodes in list elements, and uploads naming their file', async ({ page
   await line('logs').locator('.head').click();
   await expect(line('logs').locator('.detail').getByRole('button', { name: 'Open' })).toBeVisible();
 });
+
+test('an indexed list holding secrets only lets its last row go', async ({ page }) => {
+  // The rows are patched by index and a password can't be read: Bob, moved
+  // to Alice's place, would have had hers.
+  const puts: string[] = [];
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, PUT', 'Access-Control-Allow-Headers': '*' };
+  const text = { type: 'string', writable: true };
+  const accounts = { type: 'list', writable: true, maxSize: 4, items: { type: 'object', children: { name: text, password: { ...text, secret: true } } } };
+  let rows = ['Alice', 'Bob', 'Carol'].map((name) => ({ name, password: null }));
+  await page.route('http://files.test/api/**', async (route: Route) => {
+    const r = route.request();
+    const url = new URL(r.url());
+    const json = (body: unknown) => route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
+    if (r.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const below = url.pathname.endsWith('/accounts');
+    if (r.method() === 'PUT') {
+      puts.push(r.postData() ?? '');
+      rows = rows.slice(0, JSON.parse(puts[puts.length - 1]).length);
+      return json(rows);
+    }
+    const view = url.searchParams.get('view');
+    if (view === 'hash') return json('h1');
+    if (view === 'schema') return json(below ? accounts : { type: 'object', children: { accounts } });
+    return json(below ? rows : { accounts: rows });
+  });
+  await page.goto('/?api=http://files.test/api&ws=#/');
+  const remove = (i: number) => page.getByRole('button', { name: `Remove row ${i}` });
+  await expect(remove(2)).toBeEnabled();
+  await expect(remove(0)).toBeDisabled();
+  await expect(remove(1)).toBeDisabled();
+  await expect(remove(0)).toHaveAttribute('title', 'Only the last row can be removed');
+  await remove(2).click();
+  await expect(remove(2)).toHaveCount(0);
+  expect(puts.map((p) => JSON.parse(p))).toEqual([[{ name: 'Alice' }, { name: 'Bob' }]]);
+  await expect(remove(1)).toBeEnabled();
+});

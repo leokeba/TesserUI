@@ -104,4 +104,14 @@ describe('arrays and keyed lists (DESIGN §4)', () => {
       ['password', 'password', true],
     ]);
   });
+  it('let only the last row of an indexed list with secrets go', () => {
+    const list = (items: object, more = {}) => leaf({ type: 'list', writable: true, items: { type: 'object', children: items }, ...more } as never).lastOnly ?? false;
+    const name = { type: 'string', writable: true };
+    const password = { ...name, secret: true };
+    expect(list({ name, password })).toBe(true);
+    expect(list({ name, password: { ...password, ui: { hidden: true } } })).toBe(true);
+    expect(list({ name, cred: { type: 'object', children: { password } } })).toBe(true);
+    expect(list({ name })).toBe(false);
+    expect(list({ name, password }, { key: 'name' })).toBe(false);
+  });
 });

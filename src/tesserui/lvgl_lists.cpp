@@ -30,6 +30,16 @@ void writableCopy(JsonVariantConst value, JsonObjectConst schema, JsonObject out
     }
 }
 
+// Whether an element holds a secret, however deep.
+bool holdsSecret(JsonObjectConst schema) {
+    if (schema["secret"].as<bool>()) return true;
+    if (JsonObjectConst items = schema["items"]; !items.isNull() && holdsSecret(items)) return true;
+    for (JsonPairConst kv : schema["children"].as<JsonObjectConst>()) {
+        if (holdsSecret(kv.value())) return true;
+    }
+    return false;
+}
+
 // The value at `rel` (a column's path, "" for the element itself) in an element.
 JsonVariantConst at(JsonVariantConst v, std::string_view rel) {
     for (std::string_view s : segmentsOf(rel)) v = v[std::string(s)];
@@ -383,6 +393,11 @@ void LvglUi::removeFooter() {
     lv_obj_t* r = row(content_, false);
     lv_obj_t* btn = button(r, LV_SYMBOL_TRASH " Remove", "danger");
     lv_obj_set_width(btn, LV_PCT(100));
+    if (lastOnly()) {
+        remove_ = btn;
+        removeWhy_ = label(row(content_, false), "Only the last one can be removed", true);
+        showPlace();
+    }
     lv_obj_add_event_cb(
         btn,
         [](lv_event_t* e) {
@@ -391,6 +406,14 @@ void LvglUi::removeFooter() {
         },
         LV_EVENT_CLICKED, this);
     focusable(btn);
+}
+
+// An indexed list's elements after a removed one move down a place, and their
+// secrets, which can't be read, would stay behind for others to take: there,
+// only the last one can be removed.
+bool LvglUi::lastOnly() const {
+    const Route& r = route_.back();
+    return !r.scalar && r.keyField.empty() && holdsSecret(elementSchema_.as<JsonObjectConst>());
 }
 
 // Where the element is in its list: its size when it isn't there.
@@ -430,9 +453,14 @@ void LvglUi::moveFooter() {
 }
 
 void LvglUi::showPlace() {
-    if (!place_) return;
+    if (!place_ && !remove_) return;
     JsonArrayConst a = listValue_.as<JsonArrayConst>();
     size_t at = placeOf(a), n = a.size();
+    if (remove_) {
+        Widgets::able(remove_, at + 1 == n);
+        lv_obj_set_hidden(removeWhy_, at + 1 >= n);
+    }
+    if (!place_) return;
     bool can = at < n && !moving_ && !offline_ && access_.allows(nodeRoot(), route_.back().above);
     if (at < n) setLabel(place_, std::to_string(at + 1) + " of " + std::to_string(n));
     Widgets::able(moveUp_, can && at > 0);
@@ -490,6 +518,7 @@ void LvglUi::removeElement() {
     JsonDocument out;
     JsonArray arr = out.to<JsonArray>();
     size_t index = static_cast<size_t>(strtoul(r.id.c_str(), nullptr, 10));
+    if (index + 1 < a.size() && lastOnly()) return;  // others came after it since
     size_t i = 0;
     for (JsonVariantConst e : a) {
         if (r.scalar) {

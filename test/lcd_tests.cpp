@@ -731,55 +731,108 @@ struct SetRecorder : tesser::LocalClient {
 
 }  // namespace
 
-// Removing the first row of an indexed list writes the rows after it back by
-// writableCopy() (src/tesserui/lvgl_ui.cpp). A secret reads as null, so a
-// moved row written with "password": null would be blanked: the written
-// list must have no `password` member in any row, only the writable `name`.
-TEST(lcd_indexed_list_removal_omits_secret) {
-    Accounts node;
-    SetRecorder client{node.api};
+// An account whose secret sits inside a nested object.
+struct NestedAccount {
+    std::string name;
+    std::string token;
+};
+void describe(tesser::Object& o, NestedAccount& a) {
+    o.value("name", a.name);
+    o.object("cred").value("token", a.token).secret();
+}
+
+// Drives a node's /accounts, a list of three.
+struct AccountsRig {
+    tesser::Api& api;
+    SetRecorder client{api};
     lcd::Screen screen;
     tesserui::LvglUi ui{client, screen.display()};
-    std::function<void()> each = [&] {
-        node.api.poll(lv_tick_get());
+    std::function<void()> each = [this] {
+        api.poll(lv_tick_get());
         ui.loop();
     };
-    auto tap = [&](const char* text) {
+    explicit AccountsRig(tesser::Api& a) : api(a) {
+        ui.begin("/");
+        screen.run(200, each);
+        open("Alice");
+    }
+    void open(const char* row) {
+        ui.open("/accounts");
+        screen.run(300, each);
+        tap(row);
+    }
+    void tap(const char* text) {
         lv_obj_t* l = screen.label(text);
         CHECK(l != nullptr);
         if (l) screen.tap(l, each);
         screen.run(300, each);
-    };
-    ui.begin("/");
-    screen.run(200, each);
-    ui.open("/accounts");
-    screen.run(300, each);
-    tap("Alice");  // the first row, by index
-    CHECK_EQ(ui.current(), std::string("/accounts/0"));
-    tap(LV_SYMBOL_TRASH " Remove");
-    tap("OK");
-    // What the removal wrote, before what the node did with it: a secret
-    // written back as null is rejected, so the payload is the evidence.
-    const std::string* written = nullptr;
-    for (const auto& s : client.sets) {
-        if (s.first == "/accounts") written = &s.second;  // the removal's write
     }
-    CHECK(written != nullptr);
-    if (!written) return;
-    JsonDocument doc;
-    CHECK(!deserializeJson(doc, *written));
-    CHECK(doc.is<JsonArray>());
-    if (!doc.is<JsonArray>() || doc.size() != 2) {
-        CHECK_EQ(doc.size(), static_cast<size_t>(2));
-        return;
+    bool wrote() const {
+        for (const auto& s : client.sets)
+            if (s.first == "/accounts") return true;
+        return false;
     }
-    CHECK_EQ(std::string(doc[0]["name"]), "Bob");
-    CHECK_EQ(std::string(doc[1]["name"]), "Carol");
-    for (size_t i = 0; i < doc.size(); i++) {
-        CHECK(doc[i].is<JsonObject>());
-        if (doc[i].is<JsonObject>()) CHECK(doc[i]["password"].isUnbound());  // no member, not null
-    }
+};
+
+// An indexed list's rows are patched by index, and a secret can't be read:
+// removing Alice would give Bob her password. Only the last one can go.
+TEST(lcd_indexed_list_with_secrets_removes_its_last) {
+    Accounts node;
+    AccountsRig r(node.api);
+    CHECK_EQ(r.ui.current(), std::string("/accounts/0"));
+    CHECK(r.screen.label("Only the last one can be removed") != nullptr);
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    CHECK(r.screen.label("OK") == nullptr);
+    CHECK(!r.wrote());
+    CHECK_EQ(node.accounts.size(), static_cast<size_t>(3));
+    r.open("Carol");
+    CHECK(r.screen.label("Only the last one can be removed") == nullptr);
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    r.tap("OK");
     CHECK_EQ(node.accounts.size(), static_cast<size_t>(2));
+    if (node.accounts.size() != 2) return;
+    CHECK_EQ(node.accounts[0].name + node.accounts[0].password, "Alicepw-alice");
+    CHECK_EQ(node.accounts[1].name + node.accounts[1].password, "Bobpw-bob");
+}
+
+// The confirmation was up when another client added an element: the one shown
+// isn't the last any more.
+TEST(lcd_indexed_list_with_secrets_grown_while_asked) {
+    Accounts node;
+    AccountsRig r(node.api);
+    r.open("Carol");
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    r.client.request(tesser::Op::Set, "/accounts", "[{},{},{},{\"name\":\"Dave\"}]", [](tesser::Status, JsonVariantConst) {}, {});
+    r.client.sets.clear();
+    r.screen.run(400, r.each);
+    r.tap("OK");
+    CHECK(!r.wrote());
+    CHECK_EQ(node.accounts.size(), static_cast<size_t>(4));
+}
+
+TEST(lcd_indexed_list_with_a_nested_secret_removes_its_last) {
+    tesser::Api api;
+    std::vector<NestedAccount> accounts{{"Alice", "a"}, {"Bob", "b"}, {"Carol", "c"}};
+    api.list("accounts", accounts).maxSize(4);
+    AccountsRig r(api);
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    CHECK(r.screen.label("OK") == nullptr);
+    CHECK_EQ(accounts.size(), static_cast<size_t>(3));
+}
+
+// A keyed list matches its rows by key: any of them can go.
+TEST(lcd_keyed_list_removal_keeps_own_secrets) {
+    tesser::Api api;
+    std::vector<Account> accounts{{"Alice", "pw-alice"}, {"Bob", "pw-bob"}, {"Carol", "pw-carol"}};
+    api.list("accounts", accounts).maxSize(4).key("name");
+    AccountsRig r(api);
+    CHECK(r.screen.label("Only the last one can be removed") == nullptr);
+    r.tap(LV_SYMBOL_TRASH " Remove");
+    r.tap("OK");
+    CHECK_EQ(accounts.size(), static_cast<size_t>(2));
+    if (accounts.size() != 2) return;
+    CHECK_EQ(accounts[0].name + accounts[0].password, "Bobpw-bob");
+    CHECK_EQ(accounts[1].name + accounts[1].password, "Carolpw-carol");
 }
 
 TEST(lcd_array) {
@@ -1947,9 +2000,19 @@ struct Motor {
 
 }  // namespace
 
+struct Guest {
+    std::string name;
+};
+void describe(tesser::Object& o, Guest& g) { o.value("name", g.name); }
+struct Guests {
+    tesser::Api api;
+    std::vector<Guest> accounts{{"Alice"}, {"Bob"}, {"Carol"}};
+    Guests() { api.list("accounts", accounts).maxSize(4); }
+};
+
 // The list is written whole: with none read yet, "the others" were none.
 TEST(lcd_remove_waits_for_the_list) {
-    SlowRig<Accounts> r;
+    SlowRig<Guests> r;
     r.open("/accounts");
     r.client.op = tesser::Op::Subscribe;
     r.client.path = "/accounts";

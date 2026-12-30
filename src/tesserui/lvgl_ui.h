@@ -222,6 +222,7 @@ private:
     void log(lv_obj_t* parent, const model::Item& item);
     void rows(Bound& b, JsonVariantConst value);
     void removeFooter();
+    bool lastOnly() const;
     void webOnly(lv_obj_t* parent, const std::string& text);
     void numberUnit(Bound& b, double v);
     void showSummary(Bound& b);
@@ -418,6 +419,8 @@ private:
     lv_obj_t* moveUp_ = nullptr;
     lv_obj_t* moveDown_ = nullptr;
     lv_obj_t* place_ = nullptr;
+    lv_obj_t* remove_ = nullptr;     // Remove, where only the last element can go (lastOnly())
+    lv_obj_t* removeWhy_ = nullptr;  // and the line that says so
     SignInHandler onSignIn_;
     SignOutHandler onSignOut_;
     lv_obj_t* signIn_ = nullptr;      // the header's sign-in button
